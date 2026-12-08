@@ -75,6 +75,29 @@ publishing changes.
 The ROM file is cached by the workflow (`dq9-rom-v1`), so the release is read
 about once per cache lifetime, not on every run.
 
+Steps 1–3 from a terminal, where `dq9.nds` is the file you own:
+
+```bash
+# 1. a private home for the ROM
+gh repo create you/dq9-assets --private --description "DQ9 build assets"
+gh release create roms dq9.nds --repo you/dq9-assets --title "DQ9 ROM"
+
+# 2. a fine-grained token with Contents: read on you/dq9-assets,
+#    added as a secret (it is read from stdin, never from the command line)
+gh secret set ASSETS_TOKEN --repo you/DQ9Recompiled
+
+# 3. the two variables the workflow reads
+gh variable set ASSETS_REPO --repo you/DQ9Recompiled --body you/dq9-assets
+gh variable set ASSETS_RELEASE --repo you/DQ9Recompiled --body roms
+
+# optional: turn the android-arm64 leg on
+gh variable set ANDROID_BUILD --repo you/DQ9Recompiled --body true
+```
+
+Then re-run the CI workflow: `preflight` switches `can_build` to true and the
+legs build normally. Check with
+`gh run list --repo you/DQ9Recompiled --limit 3`.
+
 ## Building locally
 
 ### Submodules without SSH keys
