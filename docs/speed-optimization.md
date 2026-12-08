@@ -401,13 +401,19 @@ la mesure avant les changements risqués.
   reste à exécuter sur une machine avec ROM. Voir §9.
 
 ### M1 — PGO runner (3 j)
-- `scripts/build.py` : option `--pgo` (GENERATE/USE), 3 passes, cache compilateur
-  OFF, `NDS_PGO_REQUIRE_PROFILE=ON`, `PARTIAL_TRAINING=ON` ; routes
-  d'entraînement scriptées (boot, titre, ville, combat, menu).
+- `scripts/build.py` : option `--pgo generate|use` (livrée) — 3 passes, même
+  répertoire de build, `NDSRECOMP_COMPILER_CACHE=OFF`,
+  `NDS_PGO_REQUIRE_PROFILE=ON`, `NDS_PGO_PARTIAL_TRAINING=ON` ; refus explicite
+  si clang est sélectionné (le framework n'outille que GCC/MinGW) ; routes
+  d'entraînement scriptées (boot, titre, ville, combat, menu) via
+  `tools/perf_dq9.py`.
 - **Acceptation** : **≥ 5 %** de réduction du temps d'émulation médian en A/B
   interleavé ; état invité identique sur ≥ 7 checkpoints (registres, pixels des
   deux écrans, compteurs d'événements) ; build OFF strictement identique au
   graphe actuel.
+- **État (2026-12-08)** : outillage livré et vérifié au niveau argparse/flags ;
+  les trois passes et la mesure restent à exécuter sur une machine avec ROM
+  et GCC/MinGW. Voir §9.
 
 ### M2 — Composition du 2e écran (4 j)
 - LUT alpha, suppression des initializer_list, fusion/découpe des passes,
@@ -500,6 +506,22 @@ python3 tools/perf_dq9.py --route title --out perf/ab-pgo --legs 5 \
 python3 tools/perf_dq9.py --route title --out perf/prof --diagnostics
 ```
 
+### PGO en trois passes (`--pgo`)
+
+```bash
+# 1. instrumenter le runner (même répertoire de build pour les trois passes)
+python3 scripts/build.py --pgo generate
+# 2. entraîner : jouer la route (aucun code instrumenté côté banques)
+python3 tools/perf_dq9.py --route title --out perf/train --legs 1
+#    (fermer le runner proprement : un process tué n'écrit pas de .gcda)
+# 3. optimiser : seules les TU du runner sont recompilées
+python3 scripts/build.py --pgo use
+```
+
+Le profil vit à côté des objets : ne pas changer de répertoire de build entre
+les passes, et ne pas activer de cache compilateur (`--pgo` force
+`NDSRECOMP_COMPILER_CACHE=OFF`).
+
 Comportement :
 
 - chaque leg est un **processus neuf** (`--no-save`, `--no-update-check`),
@@ -562,7 +584,7 @@ Comportement :
 | Milestone | État | Preuve |
 |---|---|---|
 | M0 instrumentation | **outillage livré, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. La baseline exige la ROM YDQP. |
-| M1 PGO | non commencé | — |
+| M1 PGO | **outillage livré, mesure bloquée** | `scripts/build.py --pgo generate|use` : flags vérifiés (argparse, refus clang, jeu de `-DNDS_PGO_*` conforme à `docs/pgo_release_pipeline.md`) ; les 3 passes et le A/B exigent ROM + GCC/MinGW. |
 | M2 composition 2e écran | non commencé | — |
 | M3 hooks chauds | non commencé | — |
 | M4 hooks par frame | non commencé | — |

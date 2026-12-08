@@ -209,6 +209,30 @@ def compiler_args(compilers):
     return [f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}"]
 
 
+def pgo_configure_args(args, compilers):
+    """Runner PGO flags (ndsrecomp docs/pgo_release_pipeline.md).
+
+    The profile lives beside the objects, so the three passes must share one
+    runner build directory: GENERATE, train, then USE. Only the runner core is
+    instrumented: the generated banks are reused untouched, which is what
+    makes the three passes affordable.
+    """
+    if compilers is not None:
+        die("--pgo needs the framework's GCC/MinGW PGO pipeline, but clang is "
+            "selected here: build without --pgo, or with GCC and no clang on "
+            "PATH (NDS_PGO_MODE rejects non-GCC toolchains)")
+    return [
+        f"-DNDS_PGO_MODE={args.pgo.upper()}",
+        # A release artifact must not depend on a compiler cache's handling of
+        # the profile inputs.
+        "-DNDSRECOMP_COMPILER_CACHE=OFF",
+        "-DNDS_PGO_REQUIRE_PROFILE=ON",
+        # The training route is narrow: leave untrained functions on normal
+        # optimization instead of size-optimizing them as cold.
+        "-DNDS_PGO_PARTIAL_TRAINING=ON",
+    ]
+
+
 def ensure_rom_folder(python):
     """The build reads the ROM unpacked (ndsrecomp/tools/nds_folder.py), from
     ROM_DIR, which is made from dq9.nds the first time."""
@@ -426,6 +450,8 @@ def build_runner(args, compilers):
         f"-DNDS_UPDATE_ASSET_FORMAT={ASSET_FORMAT}",
         f"-DNDS_RELEASE_VERSION_OVERRIDE={args.version or ''}",
     ] + compiler_args(compilers)
+    if args.pgo:
+        configure += pgo_configure_args(args, compilers)
 
     # Hooks are baked into the banks unless --no-hooks, and then the runner
     # must link their handlers (a missing one fails the link).
@@ -548,6 +574,11 @@ def parse_args():
     p.add_argument("--release", dest="build_type", action="store_const",
                    const="Release", default="RelWithDebInfo",
                    help="Build an optimized release without debug symbols; default is RelWithDebInfo")
+    p.add_argument("--pgo", choices=("generate", "use"),
+                   help="Runner PGO pass: build once with generate, play the "
+                        "training route, then build with use in the same "
+                        "build dir (GCC/MinGW only; see "
+                        "ndsrecomp/docs/pgo_release_pipeline.md)")
     p.add_argument("--jobs", "-j", type=int, default=min(os.cpu_count() or 1, 6),
                    help="Parallel compile jobs (default: min(CPUs, 6); the bank C is ~1 GB, "
                         "so keep it low on hosts with little RAM)")
