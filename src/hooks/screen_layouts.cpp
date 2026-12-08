@@ -60,6 +60,7 @@
 #include "title_settings.h"
 
 #include "dq9_scene.h"
+#include "screen_layouts_math.h"
 
 namespace {
 
@@ -193,19 +194,18 @@ void SeeThrough(const uint32_t* pixels, int width, uint32_t* out,
     bool blank = true;
     for (size_t i = 0; i < count && blank; ++i)
         blank = (pixels[i] & 0xFFFFFFu) == 0;
+    if (blank) {
+        // Every pixel's alpha was 0; keep the RGB and skip the table.
+        for (size_t i = 0; i < count; ++i) out[i] = pixels[i] & 0xFFFFFFu;
+        return;
+    }
+    // The alpha only depends on the pixel's darkest channel, so the ramp is
+    // built once per frame instead of divided per pixel.
+    uint32_t alpha[256];
+    dq9::layout::BuildAlphaTable(fill, alpha);
     for (size_t i = 0; i < count; ++i) {
         const uint32_t rgb = pixels[i] & 0xFFFFFFu;
-        uint32_t alpha = 0;
-        if (!blank) {
-            const uint32_t low = std::min({rgb >> 16, (rgb >> 8) & 0xFFu,
-                                           rgb & 0xFFu});
-            constexpr uint32_t kFrom = 204, kTo = 235;
-            const uint32_t t = low <= kFrom ? 0
-                : low >= kTo ? 256 : (low - kFrom) * 256 / (kTo - kFrom);
-            const uint32_t smooth = t * t * (768 - 2 * t) / 65536;  // 0..256
-            alpha = fill + (255 - fill) * smooth / 256;
-        }
-        out[i] = alpha << 24 | rgb;
+        out[i] = alpha[dq9::layout::ChannelMin(rgb)] << 24 | rgb;
     }
 }
 
@@ -225,16 +225,15 @@ uint32_t g_peak = kWhite;
 uint32_t Level(uint32_t value) { return value * g_peak / kWhite; }
 
 bool FramePixel(uint32_t rgb) {
-    const uint32_t r = rgb >> 16 & 0xFFu, g = rgb >> 8 & 0xFFu, b = rgb & 0xFFu;
-    const uint32_t low = std::min({r, g, b}), high = std::max({r, g, b});
+    const uint32_t low = dq9::layout::ChannelMin(rgb);
+    const uint32_t high = dq9::layout::ChannelMax(rgb);
     return low >= Level(140) && high - low <= Level(40);
 }
 
 // The boxes' dark fill (and the letters' shadows), darker than any of the
 // wood, gold or light green around them.
 bool FillPixel(uint32_t rgb) {
-    const uint32_t r = rgb >> 16 & 0xFFu, g = rgb >> 8 & 0xFFu, b = rgb & 0xFFu;
-    return std::max({r, g, b}) <= Level(96);
+    return dq9::layout::ChannelMax(rgb) <= Level(96);
 }
 
 // The holes in the letters (b, B, A, 6...) are closed off by the white
@@ -305,11 +304,8 @@ void ClearedHoles(const uint32_t* pixels, int width, uint32_t* out,
 void OutsideFrames(const uint32_t* pixels, int width, uint32_t* out) {
     const int count = width * 192;
     uint32_t peak = 0;
-    for (int i = 0; i < count; ++i) {
-        const uint32_t rgb = pixels[i];
-        peak = std::max({peak, rgb >> 16 & 0xFFu, rgb >> 8 & 0xFFu,
-                         rgb & 0xFFu});
-    }
+    for (int i = 0; i < count; ++i)
+        peak = std::max(peak, dq9::layout::ChannelMax(pixels[i]));
     // Faded nearly to black: nothing left to show.
     constexpr uint32_t kDarkPeak = 32;
     if (peak < kDarkPeak) {

@@ -289,3 +289,15 @@ set_target_properties(dq9_romcheck PROPERTIES OUTPUT_NAME "DQ9Recompiled")
 target_include_directories(dq9_romcheck PRIVATE "${NDSRECOMP_ROOT}/recompiler/support")
 
 add_custom_target(dq9recompiled DEPENDS dq9_romcheck dq9_recompiled_banks)
+
+# Exact-equivalence check for the second screen's composition arithmetic
+# (src/hooks/screen_layouts_math.h, used by screen_layouts.cpp): no ROM, no
+# generated banks, no framework. Build the target and run ctest in this
+# directory; the test compares the optimised spelling against the original
+# expressions over the whole input space.
+enable_testing()
+add_executable(dq9_layout_math_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/screen_layouts_math_test.cpp")
+target_include_directories(dq9_layout_math_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/hooks")
+add_test(NAME dq9_layout_math COMMAND dq9_layout_math_test)

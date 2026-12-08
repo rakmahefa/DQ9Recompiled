@@ -172,12 +172,18 @@ def measure_leg(bench: Any, executable: pathlib.Path, route: str, actions: Any,
                 client.close()
             except OSError:
                 pass
+        # Sample the exit status BEFORE terminating: terminate_runtime() kills
+        # the process we own, so its returncode afterwards is the signal we
+        # sent (SIGTERM / TerminateProcess), never a failure. Only a process
+        # that had already exited on its own is an error, and only if the leg
+        # has no more specific error yet.
+        exited = process.poll()
         bench.terminate_runtime(process)
         stdout.close()
         stderr.close()
-        if process.returncode not in (0, None) and "error" not in result:
+        if exited is not None and exited != 0 and "error" not in result:
             result["valid"] = False
-            result["error"] = f"runner exited with {process.returncode}"
+            result["error"] = f"runner exited with {exited} during the leg"
     return result
 
 

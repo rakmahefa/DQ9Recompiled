@@ -237,13 +237,23 @@ présentée en combat fait :
 C'est du C++ scalaire à ~50 k pixels/frame, sur le thread de présentation, dans
 le mode par défaut.
 
-- **Pistes** (cumulables) :
-  a. LUT de 256 entrées pour la rampe `SeeThrough` (l'alpha ne dépend que du
-     canal minimum) → supprime divisions et multiplications par pixel ;
-  b. remplacer `std::min({...})`/`std::max({...})` par des comparaisons (ou
-     `std::min(std::min(a,b),c)`), partout dans les trois fonctions ;
-  c. sortie rapide de `OutsideFrames` quand le HUD de combat n'a **ni panneau ni
-     fenêtre** (`BattleHud::panels == 0 && !windows`) : rien à découper ;
+- **État (2026-12-08)** : l'arithmétique par pixel est livrée et prouvée.
+  a. La rampe d'alpha est une **table de 256 entrées** construite une fois par
+     frame (`BuildAlphaTable`), plus de division par pixel ; un écran noir
+     (fondu, entrée en combat) court-circuite la table.
+  b. `std::min({...})`/`std::max({...})` remplacés par `ChannelMin`/
+     `ChannelMax` (comparaisons) dans `SeeThrough`, `FramePixel`, `FillPixel`
+     et le calcul de `peak`.
+  Les deux vivent dans `src/hooks/screen_layouts_math.h` et sont confrontés aux
+  expressions d'origine sur **tout l'espace d'entrée** par
+  `tests/screen_layouts_math_test.cpp` (`ctest -R dq9_layout_math`) : égalité
+  bit à bit des canaux sur les 16 777 216 pixels, de la rampe sur les 256
+  canaux × 256 remplissages, et des pixels composés `alpha << 24 | rgb`.
+- **Pistes restantes** (elles changent la structure, pas l'arithmétique) :
+  c. ~~sortie rapide de `OutsideFrames` quand le HUD est vide~~ **rejetée** :
+     sans cadre ni remplissage, le flood-fill venu des bords efface tout
+     l'écran ; sauter la découpe afficherait le 2e écran en entier — pas
+     équivalent.
   d. réutiliser `seen` entre frames (un seul `assign` au changement de largeur)
      et n'effectuer `ClearedHoles` que si le flood a réellement effacé des
      pixels ;
@@ -253,9 +263,11 @@ le mode par défaut.
   f. option parallèle : découper la composition en 2–4 bandes de lignes (buffers
      disjoints, aucune synchronisation interne) sur un worker.
 - **Gain** : hypothèse 0,3–1,5 ms/frame en combat (poste purement hôte, donc
-  visible surtout sur les machines modestes et dans le p99).
-- **Risque** : faible si le test est « diff pixel = 0 » sur des frames de
-  référence.
+  visible surtout sur les machines modestes et dans le p99). L'arithmétique
+  livrée en retire une part : deux divisions et deux initializer_list par pixel
+  sur 49 152 pixels.
+- **Risque** : faible — la partie livrée est bit-identique par construction et
+  vérifiée ; les pistes d à f demandent une mesure de `InsetOverlay`.
 
 #### F09 — `Dq9MessageTopClick` : état relu à chaque frame
 `src/hooks/mouse_menus.cpp` (hook `Dq9MessageTopClick`, site
@@ -365,9 +377,9 @@ lorsqu'un hook ne modifie que le corps du handler.
 ## 4. Quick wins (chacun < 1 h, risque quasi nul)
 
 1. `std::bit_cast<float>` au lieu de `memcpy` (`mouse_menus.cpp:679`).
-2. `std::min({...})`/`std::max({...})` → comparaisons, dans `screen_layouts.cpp`
-   (`SeeThrough`, `FramePixel`, `FillPixel`, `OutsideFrames`).
-3. LUT 256 entrées pour la rampe alpha de `SeeThrough`.
+2. ~~`std::min({...})`/`std::max({...})` → comparaisons~~ **livré**
+   (`ChannelMin`/`ChannelMax`, M2).
+3. ~~LUT 256 entrées pour la rampe alpha de `SeeThrough`~~ **livré** (M2).
 4. Sortie rapide de `OutsideFrames` si aucun panneau/fenêtre de combat.
 5. Garde « écrire seulement si différent » dans `Dq9CameraDistanceFog`,
    `Dq9CameraDistanceFixedFogPreset`, `HoverTabs`.
@@ -417,10 +429,15 @@ la mesure avant les changements risqués.
 
 ### M2 — Composition du 2e écran (4 j)
 - LUT alpha, suppression des initializer_list, fusion/découpe des passes,
-  early-out HUD vide, réutilisation de `seen`, option bandes parallèles.
+  réutilisation de `seen`, option bandes parallèles.
 - **Acceptation** : **diff pixel = 0** sur frames de référence (combat, champ,
   titre, page plein écran) ; temps dans `InsetOverlay` réduit de **≥ 50 %**
   (mesure directe, chrono temporaire) ; aucune régression de frame pacing.
+- **État (2026-12-08)** : tranche arithmétique **livrée et prouvée**
+  (`screen_layouts_math.h` + `tests/screen_layouts_math_test.cpp`, ctest
+  vert) ; les initializer_list sont éliminés. Restent les pistes
+  structurelles (d–f), qui demandent une mesure de `InsetOverlay` et donc un
+  build avec ROM.
 
 ### M3 — Hooks chauds : mémoire, texte, écritures (6 j)
 - F01 crénage (1 lecture/entrée, déroulé ×4, index optionnel),
@@ -567,6 +584,14 @@ Comportement :
 | `Dq9TopScreenClick` | `mouse_menus.cpp:730` | chaque frame de champ | F07 |
 | `Dq9TopMapPan` | `mouse_menus.cpp:857` | chaque frame de carte | F06 |
 
+### Tests
+
+```bash
+# équivalence exacte de l'arithmétique de composition (sans ROM, sans banques)
+cmake -S . -B build/cfg -G Ninja && cmake --build build/cfg --target dq9_layout_math_test
+ctest --test-dir build/cfg -R dq9_layout_math --output-on-failure
+```
+
 ### Références internes
 
 - `ext/ndsrecomp/docs/host_optimization_strategy.md` — attribution par symbole,
@@ -583,9 +608,9 @@ Comportement :
 
 | Milestone | État | Preuve |
 |---|---|---|
-| M0 instrumentation | **outillage livré, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. La baseline exige la ROM YDQP. |
+| M0 instrumentation | **outillage livré, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. Corrigé : un leg n'est plus invalidé par le SIGTERM que le harnais envoie lui-même (validité échantillonnée avant `terminate`, vérifiée avec un processus factice : terminaison propre → valide, sortie en cours de leg → invalide). La baseline exige la ROM YDQP. |
 | M1 PGO | **outillage livré, mesure bloquée** | `scripts/build.py --pgo generate|use` : flags vérifiés (argparse, refus clang, jeu de `-DNDS_PGO_*` conforme à `docs/pgo_release_pipeline.md`) ; les 3 passes et le A/B exigent ROM + GCC/MinGW. |
-| M2 composition 2e écran | non commencé | — |
+| M2 composition 2e écran | **tranche arithmétique livrée** | `src/hooks/screen_layouts_math.h` + `tests/screen_layouts_math_test.cpp` ; `ctest -R dq9_layout_math` passe (égalité bit à bit sur tout l'espace d'entrée, 1,5 s) ; `screen_layouts.cpp` compile (`-fsyntax-only`). Pistes structurelles d–f en attente de mesure. |
 | M3 hooks chauds | non commencé | — |
 | M4 hooks par frame | non commencé | — |
 | M5 build/itération | non commencé | — |
