@@ -678,7 +678,9 @@ def main():
     if args.online and not args.recomp_net:
         submodules.append(os.path.join(RECOMP_NET_DIR, "include", "recomp_net", "auth.h"))
     if not all(os.path.exists(path) for path in submodules):
-        die("submodules missing: run `git submodule update --init --recursive`")
+        die("submodules missing: run `python3 scripts/init-submodules.py` "
+            "(a plain `git submodule update --init --recursive` needs an SSH "
+            "key for one of the framework's own submodules)")
 
     if args.online and not args.recomp_net:
         apply_recomp_net_patches()

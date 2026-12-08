@@ -1,6 +1,6 @@
 [submodule "ndsrecomp"]
 	path = ext/ndsrecomp
-	url = git@github.com:birabittoh/ndsrecomp.git
+	url = https://github.com/birabittoh/ndsrecomp.git
 	branch = dq9
 [submodule "recomp-net"]
 	path = ext/recomp-net

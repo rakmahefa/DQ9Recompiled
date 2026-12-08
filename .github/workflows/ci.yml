@@ -25,10 +25,46 @@ jobs:
           echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "date_hhmm=$(date +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
 
+  # Runs everywhere, including on a fork and on a contributor's machine
+  # without the ROM: the hooks only need headers generated from checked-in
+  # data, so this catches the breakage our hook work can introduce without
+  # the banks (docs/build-without-rom.md).
+  verify:
+    name: Verify hooks and tests (no ROM)
+    runs-on: ubuntu-26.04
+    needs: prepare
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build cmake python3
+
+      - name: Compile every hook
+        run: python3 scripts/check-hooks.py
+
+      - name: Composition and layout tests
+        run: |
+          cmake -S . -B build/cfg -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DDQ9_PYTHON="$(command -v python3)"
+          cmake --build build/cfg --target dq9_layout_math_test
+          ctest --test-dir build/cfg -R dq9_layout_math --output-on-failure
+
+      - name: Harness tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
   build:
     needs: prepare
     uses: ./.github/workflows/_build.yml
     with:
       publish_mode: artifact
       artifact_name: DQ9Recompiled-${{ needs.prepare.outputs.date_hhmm }}-${{ needs.prepare.outputs.short_sha }}
+      # Only the two legs developed against; releases still build every
+      # platform. Android needs the ANDROID_BUILD repository variable.
+      platforms: linux-amd64,android-arm64
     secrets: inherit

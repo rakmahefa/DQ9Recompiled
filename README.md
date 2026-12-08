@@ -110,12 +110,23 @@ the updater looks for (`DQ9Recompiled-<tag>-<platform>.zip`, `.tar.gz` on Linux,
 is off.
 
 If you already cloned without `--recursive`, run
-`git submodule update --init --recursive` first.
+`python3 scripts/init-submodules.py` first. It clones every submodule over
+https, which a plain `git submodule update --init --recursive` cannot do
+without an SSH key: one submodule of the framework is declared with an SSH
+URL.
 
 This sets up a virtual environment, generates the banks from the ROM, builds the
-runner and copies it to `DQ9Recompiled[.exe]`. The bank compile is large (about 1 GB
-of C), so keep `--jobs` at 6 or below on a small machine. `--help` lists the
-other options (`--release`, `--no-online`, `--no-hooks`, ...).
+runner and copies it to `DQ9Recompiled[.exe]`. The bank compile is large (about
+1 GB of C): `--jobs` sizes itself to the machine
+(`min(CPUs, 1 + RAM/1.6 GiB)`), and installing `sccache` or `ccache` keeps the
+objects between rebuilds. `--help` lists the other options (`--release`,
+`--no-online`, `--no-hooks`, `--pgo`, ...).
+
+Without the ROM, a runnable build is impossible (the banks come from it), but
+every hook still compiles: `python3 scripts/check-hooks.py`. CI runs that plus
+the arithmetic and harness tests on every push;
+[docs/build-without-rom.md](docs/build-without-rom.md) explains the CI asset
+setup, local Linux and Android builds, and what those checks do not prove.
 
 ## Credits
 

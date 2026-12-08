@@ -22,6 +22,14 @@ on:
         required: false
         type: boolean
         default: false
+      platforms:
+        description: >-
+          Comma list of matrix platforms to build, or 'all'. Pull-request CI
+          asks for the two legs that are developed against (linux-amd64 and
+          android-arm64); releases keep 'all'.
+        required: false
+        type: string
+        default: "all"
 env:
   # The ROM is not in git: it comes from a release of a private repository
   # (vars.ASSETS_REPO, read with secrets.ASSETS_TOKEN), checked against the
@@ -45,34 +53,83 @@ env:
   ANDROID_BUILD: ${{ vars.ANDROID_BUILD == 'true' }}
 
 jobs:
+  # A fork inherits neither the repository variables nor the secrets of the
+  # upstream repository, so its build legs cannot fetch the ROM at all. That
+  # is a configuration gap, not a code failure: say so once and skip the legs
+  # instead of failing six jobs at the ROM step (ci.yml's verify job still
+  # checks the hooks and the tests). See docs/build-without-rom.md.
+  preflight:
+    name: Check the ROM assets
+    runs-on: ubuntu-26.04
+    outputs:
+      can_build: ${{ steps.assets.outputs.can_build }}
+    steps:
+      - name: Check the assets release is readable
+        id: assets
+        env:
+          GH_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+          ASSETS_REPO: ${{ vars.ASSETS_REPO }}
+          ASSETS_RELEASE: ${{ vars.ASSETS_RELEASE }}
+        shell: bash
+        run: |
+          if [ -z "${ASSETS_REPO}" ]; then
+            echo "can_build=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ASSETS_REPO is not set in this repository, so the ROM cannot be fetched and no platform can be built. docs/build-without-rom.md explains the one-time setup."
+            exit 0
+          fi
+          if gh release view ${ASSETS_RELEASE:+"$ASSETS_RELEASE"} --repo "${ASSETS_REPO}" >/dev/null 2>&1; then
+            echo "can_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_build=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Cannot read the ${ASSETS_RELEASE:-latest} release of ${ASSETS_REPO} with ASSETS_TOKEN: the secret is missing, expired, or lacks read access. Platform builds are skipped."
+          fi
+
+  # Turns inputs.platforms into the matrix, and rejects a typo instead of
+  # silently building nothing.
+  legs:
+    name: Select the platform legs
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - name: Pick the legs
+        id: pick
+        env:
+          WANT: ${{ inputs.platforms }}
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          # `platform` names the release asset, so it has to match
+          # nds::update::HostPlatformId() (ndsrecomp/runner/src/update) for the
+          # self-updater.
+          legs = [
+              {"platform": "win-amd64", "runner": "windows-latest"},
+              {"platform": "linux-amd64", "runner": "ubuntu-26.04"},
+              {"platform": "linux-arm64", "runner": "ubuntu-26.04-arm"},
+              {"platform": "mac-amd64", "runner": "macos-26-intel"},
+              {"platform": "mac-arm64", "runner": "macos-26"},
+              {"platform": "android-arm64", "runner": "ubuntu-26.04",
+               "ndk_version": "27.0.12077973"},
+          ]
+          want = os.environ.get("WANT", "").strip()
+          if want and want != "all":
+              names = {name.strip() for name in want.split(",") if name.strip()}
+              unknown = names - {leg["platform"] for leg in legs}
+              if unknown:
+                  raise SystemExit(f"unknown platform(s): {sorted(unknown)}")
+              legs = [leg for leg in legs if leg["platform"] in names]
+          print("matrix=" + json.dumps({"include": legs}))
+          EOF
+
   build:
     name: Build (${{ matrix.platform }})
+    needs: [preflight, legs]
+    if: needs.preflight.outputs.can_build == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      # `platform` names the release asset, so it has to match
-      # nds::update::HostPlatformId() (ndsrecomp/runner/src/update) for the
-      # self-updater.
-      matrix:
-        include:
-          - platform: win-amd64
-            runner: windows-latest
-
-          - platform: linux-amd64
-            runner: ubuntu-26.04
-
-          - platform: linux-arm64
-            runner: ubuntu-26.04-arm
-
-          - platform: mac-amd64
-            runner: macos-26-intel
-
-          - platform: mac-arm64
-            runner: macos-26
-
-          - platform: android-arm64
-            runner: ubuntu-26.04
-            ndk_version: "27.0.12077973"
+      matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -242,6 +299,9 @@ jobs:
             echo "Attempt $attempt failed; retrying in $((attempt * 15))s"
             sleep $((attempt * 15))
           done
+          if [ ! -f "$ROM_PATH" ]; then
+            echo "::error::$ROM_PATH could not be downloaded from $ASSETS_REPO. The preflight step read that release, so the asset is missing or named differently (expected: $ROM_PATH)."
+          fi
           python3 - <<'EOF'
           import hashlib, os, sys
           path = os.environ["ROM_PATH"]
