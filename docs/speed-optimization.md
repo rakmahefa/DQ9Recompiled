@@ -596,6 +596,9 @@ Comportement :
 # équivalence exacte de l'arithmétique de composition (sans ROM, sans banques)
 cmake -S . -B build/cfg -G Ninja && cmake --build build/cfg --target dq9_layout_math_test
 ctest --test-dir build/cfg -R dq9_layout_math --output-on-failure
+
+# harnais de mesure : validité des legs, porte A/B, agrégats, hôte occupé
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
 ### Références internes
@@ -614,7 +617,7 @@ ctest --test-dir build/cfg -R dq9_layout_math --output-on-failure
 
 | Milestone | État | Preuve |
 |---|---|---|
-| M0 instrumentation | **outillage livré, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. Corrigé : un leg n'est plus invalidé par le SIGTERM que le harnais envoie lui-même (validité échantillonnée avant `terminate`, vérifiée avec un processus factice : terminaison propre → valide, sortie en cours de leg → invalide). La baseline exige la ROM YDQP. |
+| M0 instrumentation | **outillage livré et couvert par des tests, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. Corrigé : un leg n'est plus invalidé par le SIGTERM que le harnais envoie lui-même (validité échantillonnée avant `terminate`, vérifiée avec un processus factice : terminaison propre → valide, sortie en cours de leg → invalide). La baseline exige la ROM YDQP. |
 | M1 PGO | **outillage livré, mesure bloquée** | `scripts/build.py --pgo generate|use` : flags vérifiés (argparse, refus clang, jeu de `-DNDS_PGO_*` conforme à `docs/pgo_release_pipeline.md`) ; les 3 passes et le A/B exigent ROM + GCC/MinGW. |
 | M2 composition 2e écran | **tranche arithmétique livrée** | `src/hooks/screen_layouts_math.h` + `tests/screen_layouts_math_test.cpp` ; `ctest -R dq9_layout_math` passe (égalité bit à bit sur tout l'espace d'entrée, 1,5 s) ; `screen_layouts.cpp` compile (`-fsyntax-only`). Pistes structurelles d–f en attente de mesure. |
 | M3 hooks chauds | non commencé | — |
