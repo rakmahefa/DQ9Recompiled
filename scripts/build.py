@@ -156,6 +156,58 @@ def check_deps():
     missing = [dep for dep in ("cmake", "ninja") if shutil.which(dep) is None]
     if missing:
         die(f"missing required tool(s): {', '.join(missing)}")
+    if not any(shutil.which(cache) for cache in ("sccache", "ccache")):
+        # The CMake side picks one up automatically (NDSRECOMP_COMPILER_CACHE
+        # AUTO); without it every hook change recompiles its bank from zero.
+        print("+ no sccache/ccache in PATH: an unchanged bank still has to be "
+              "recompiled after its sources change, so install one to reuse "
+              "objects across rebuilds")
+
+
+def available_ram_gib():
+    """Physical memory in GiB, or None when the platform will not say."""
+    try:
+        if hasattr(os, "sysconf") and "SC_PHYS_PAGES" in os.sysconf_names:
+            return (os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+                    / (1024.0 ** 3))
+    except (OSError, ValueError):
+        pass
+    if IS_WINDOWS:
+        try:
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                    "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                    "ullAvailExtendedVirtual")]
+
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(MemoryStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return status.ullTotalPhys / (1024.0 ** 3)
+        except (AttributeError, OSError, ValueError):
+            return None
+    return None
+
+
+# A bank frontend peaks near this much memory, and the generated C is ~1 GB:
+# ndsrecomp measured about 3.15 GiB peak for four workers (docs/BUILD_PERFORMANCE.md).
+GIB_PER_JOB = 1.6
+
+
+def auto_jobs():
+    """Compile jobs that fit the machine: min(CPUs, 1 + RAM / 1.6 GiB).
+
+    The old default was min(CPUs, 6), which under-uses a big host and can swap
+    a small one; this scales with memory and never goes below the shared minimum
+    of two workers.
+    """
+    cpus = os.cpu_count() or 1
+    ram = available_ram_gib()
+    if not ram:
+        return min(cpus, 6)
+    return max(1, min(cpus, max(2, int(1 + ram / GIB_PER_JOB))))
 
 
 def find_clang():
@@ -579,9 +631,11 @@ def parse_args():
                         "training route, then build with use in the same "
                         "build dir (GCC/MinGW only; see "
                         "ndsrecomp/docs/pgo_release_pipeline.md)")
-    p.add_argument("--jobs", "-j", type=int, default=min(os.cpu_count() or 1, 6),
-                   help="Parallel compile jobs (default: min(CPUs, 6); the bank C is ~1 GB, "
-                        "so keep it low on hosts with little RAM)")
+    p.add_argument("--jobs", "-j", type=int, default=None,
+                   help="Parallel compile jobs (default: auto = min(CPUs, "
+                        "1 + RAM/1.6 GiB); the bank C is ~1 GB and each "
+                        "compiler frontend needs a lot of RAM, so a fixed "
+                        "high count swaps on small hosts)")
     p.add_argument("--runner-only", action="store_true",
                    help="Skip the bank build and only rebuild the runner")
     p.add_argument("--banks-only", action="store_true",
@@ -600,7 +654,12 @@ def parse_args():
                         "--no-online builds the local-wireless-only runner")
     p.add_argument("--recomp-net", help="Path to a recomp-net checkout to use instead "
                                         f"of the {RECOMP_NET_DIR}/ submodule")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.jobs is None:
+        args.jobs = auto_jobs()
+    if args.jobs < 1:
+        p.error("--jobs must be positive")
+    return args
 
 
 def main():

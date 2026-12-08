@@ -384,8 +384,8 @@ lorsqu'un hook ne modifie que le corps du handler.
 5. Garde « écrire seulement si différent » dans `Dq9CameraDistanceFog`,
    `Dq9CameraDistanceFixedFogPreset`, `HoverTabs`.
 6. Cache des bornes de `MapBounds` par la clé déjà existante.
-7. Message explicite si `ccache`/`sccache` est absent (`scripts/build.py`).
-8. `--jobs auto` avec heuristique RAM.
+7. ~~Message explicite si `ccache`/`sccache` est absent~~ **livré** (M5).
+8. ~~`--jobs auto` avec heuristique RAM~~ **livré** (M5).
 
 ---
 
@@ -463,6 +463,12 @@ la mesure avant les changements risqués.
 - **Acceptation** : build propre **≥ 30 %** plus rapide sur une machine
   ≥ 12 cœurs, **artefacts identiques** (hash des banques inchangés), pas de pic
   mémoire > RAM disponible.
+- **État (2026-12-08)** : `--jobs` par défaut = `min(CPUs, 1 + RAM/1,6 Gio)`
+  (livré, testé sur profils synthétiques : 2 Gio/4 cœurs → 2, 8 Gio/8 cœurs →
+  3, 16 Gio/16 cœurs → 11, 64 Gio/32 cœurs → 32) ; avertissement explicite si
+  aucun `sccache`/`ccache` n'est dans le PATH ; `--release` rappelé pour les
+  campagnes de mesure. Restent le scan statique parallélisé, la cascade de
+  `--preceding-dispatch`, et la mesure du gain, qui exige la ROM.
 
 ### M6 — Suites framework (taille variable, dépôt `ndsrecomp`)
 - Confirmer le Tier-3 à zéro sur DQ9 ; examiner `cache_slow_*` ; LTO **scopé**
@@ -613,7 +619,7 @@ ctest --test-dir build/cfg -R dq9_layout_math --output-on-failure
 | M2 composition 2e écran | **tranche arithmétique livrée** | `src/hooks/screen_layouts_math.h` + `tests/screen_layouts_math_test.cpp` ; `ctest -R dq9_layout_math` passe (égalité bit à bit sur tout l'espace d'entrée, 1,5 s) ; `screen_layouts.cpp` compile (`-fsyntax-only`). Pistes structurelles d–f en attente de mesure. |
 | M3 hooks chauds | non commencé | — |
 | M4 hooks par frame | non commencé | — |
-| M5 build/itération | non commencé | — |
+| M5 build/itération | **partiel livré** | `--jobs auto` (heuristique RAM, profils vérifiés), avertissement cache compilateur, `--release` documenté. Gain non mesuré (exige la ROM) ; scan parallélisé et cascade `--preceding-dispatch` restants. |
 | M6 framework | non commencé | — |
 | M7 asynchrone/I-O | non commencé | — |
 | M8 consolidation | non commencé | — |
