@@ -385,16 +385,20 @@ la mesure avant les changements risqués.
 
 ### M0 — Instrumentation & baseline (2 j)
 **Objectif** : disposer d'un profil reproductible avant toute modification.
-- Ajouter `tools/perf_dq9.py` : lance le runner avec le profil JSONL du
-  framework, joue 3 routes scriptées (ville, combat, menu de choix) via le
-  serveur de debug, agrège le top-N par symbole et les compteurs
-  `dispatch_stats` (dont `cache_slow_*`, Tier 3).
+- Outil : `tools/perf_dq9.py` (livré) — lance le runner en `--interactive`,
+  pilote la route via le serveur de debug, échantillonne les compteurs
+  toujours actifs (`frontend_stats`, `profile`, `dispatch_stats`,
+  `dispatch_timing`, `emu_attrib`, `static_coverage`) et écrit un rapport au
+  format du harnais du framework.
 - Documenter le protocole (hôte calme, 5 legs A/B interleavés, médiane et
   minimum, checkpoints d'état invité).
 - **Acceptation** : baseline archivée ; top-10 des symboles chauds identifié ;
   part de chaque constat F01–F08 chiffrée ; **zéro** instruction interprétée
   confirmée (ou expliquée).
 - **Bloquant** : nécessite la ROM de l'utilisateur.
+- **État (2026-12-08)** : outillage livré et vérifié (analyse statique,
+  auto-test des agrégats et du contrôle d'état invité) ; la baseline elle-même
+  reste à exécuter sur une machine avec ROM. Voir §9.
 
 ### M1 — PGO runner (3 j)
 - `scripts/build.py` : option `--pgo` (GENERATE/USE), 3 passes, cache compilateur
@@ -478,7 +482,37 @@ Tout gain non mesuré reste une hypothèse et ne doit pas être annoncé.
 6. **Budget** : une paire A/B par candidat retenu, pas de matrice ; conforme à
    `ext/ndsrecomp/AGENTS.md`.
 
----
+### Mise en œuvre (`tools/perf_dq9.py`)
+
+```bash
+# baseline du titre (aucune sauvegarde, aucune entrée requise)
+python3 tools/perf_dq9.py --route title --out perf/title --legs 3
+
+# route enregistrée (actions JSON au format scenarios/*.json du framework)
+python3 tools/perf_dq9.py --route actions --actions scenarios/field.json \
+    --out perf/field --legs 3
+
+# A/B interleavé A/B/B/A sur deux binaires
+python3 tools/perf_dq9.py --route title --out perf/ab-pgo --legs 5 \
+    --executable ./DQ9Recompiled --ab ./DQ9Recompiled.pgo
+
+# avec la timeline JSONL du framework (coûte du temps hôte)
+python3 tools/perf_dq9.py --route title --out perf/prof --diagnostics
+```
+
+Comportement :
+
+- chaque leg est un **processus neuf** (`--no-save`, `--no-update-check`),
+  port de debug distinct, logs et rapport dans `--out` ;
+- les phases sont ancrées sur les **VBlanks invités**, jamais sur le temps
+  hôte ;
+- l'hôte est vérifié (`/proc/loadavg`) et un hôte occupé fait échouer le run
+  sans `--allow-busy-host` ;
+- en A/B, l'état invité de fin (compteurs de VBlank, digests des deux écrans)
+  est comparé leg par leg : une différence sort en **code 2** au lieu de
+  publier un faux gain ;
+- code de sortie 0 = mesure exploitable, 1 = erreur d'environnement,
+  2 = A/B non comparable.
 
 ## 7. Risques et garde-fous
 
@@ -522,3 +556,17 @@ Tout gain non mesuré reste une hypothèse et ne doit pas être annoncé.
   mémoire.
 - `ext/ndsrecomp/recompiler/armv4t/runtime_arm.h:316-419` — accès bus inline,
   provenance d'écriture, publication code-store.
+
+## 9. Journal d'avancement
+
+| Milestone | État | Preuve |
+|---|---|---|
+| M0 instrumentation | **outillage livré, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. La baseline exige la ROM YDQP. |
+| M1 PGO | non commencé | — |
+| M2 composition 2e écran | non commencé | — |
+| M3 hooks chauds | non commencé | — |
+| M4 hooks par frame | non commencé | — |
+| M5 build/itération | non commencé | — |
+| M6 framework | non commencé | — |
+| M7 asynchrone/I-O | non commencé | — |
+| M8 consolidation | non commencé | — |
