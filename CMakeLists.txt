@@ -307,3 +307,16 @@ add_executable(dq9_layout_math_test
 target_include_directories(dq9_layout_math_test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/hooks")
 add_test(NAME dq9_layout_math COMMAND dq9_layout_math_test)
+
+# Binary regression test for the 4bpp blitter (src/hooks/dq9_blit_4bpp.cpp):
+# the fast (main-RAM) path must agree byte for byte with the bus path,
+# including a buffer outside main RAM. No ROM, no generated banks.
+add_executable(dq9_blit_4bpp_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/blit_4bpp_test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/hooks/dq9_blit_4bpp.cpp")
+target_include_directories(dq9_blit_4bpp_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/hooks"
+    "${NDSRECOMP_ROOT}/runner/src"
+    "${NDSRECOMP_ROOT}/recompiler/armv4t"
+    "${NDSRECOMP_ROOT}/external/arm-recomp-core/common")
+add_test(NAME dq9_blit_4bpp COMMAND dq9_blit_4bpp_test)

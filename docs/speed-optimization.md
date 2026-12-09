@@ -136,9 +136,10 @@ soit ~10–15 instructions hôte par entrée, sur une table qui peut être longu
 - **État (2026-12-09)** : l'alignement est décidé **une fois avant la boucle**
   (la table avance de 4 octets, donc toutes les entrées ont la même
   alignement) : une seule lecture 32 bits par entrée si la table est alignée
-  sur un mot, sinon les deux lectures. `r1`, `r2`, `r3`, `r12` et NZCV sont
-  écrits dans le même ordre qu'avant. Le déroulé ×4 et l'index trié restent à
-  faire.
+  sur un mot, sinon les deux lectures. Le chemin aligné est **déroulé ×4**
+  (quatre entrées par itération, sortie dès la première correspondance), avec
+  une boucle scalaire pour le reste. `r1`, `r2`, `r3`, `r12` et NZCV sont
+  écrits dans le même ordre qu'avant. L'index trié (optionnel) reste à faire.
 
 #### F02 — `Dq9HeapBlockLookup` : 128 entrées × 2 décodages
 `src/hooks/frame_rate.cpp:225` · site `dq9_arm9.toml:542`
@@ -157,8 +158,10 @@ chargement de modèle). Boucle : jusqu'à 128 entrées de 6 octets, avec
   donner. L'alignement est décidé **une fois avant la boucle** : si la table
   est alignée sur un mot, trois lectures 32 bits couvrent **deux** entrées de
   6 octets (3 lectures pour 2 entrées au lieu de 4) ; sinon deux `ldrh` par
-  entrée. `r1`, `r3` et NZCV reçoivent les mêmes valeurs dans le même ordre.
-  Le micro-cache et la mémoïsation des littéraux restent à faire.
+  entrée. `r1`, `r3` et NZCV reçoivent les mêmes valeurs   dans le même ordre. Un **micro-cache direct** (dernier offset → entrée,
+  réutilisé tant que l'entrée reste vive) et la **mémoïsation des deux
+  littéraux** (`0x01FF8914`, `0x01FF8918`, lus une seule fois) sont livrés.
+  L'index trié (optionnel) reste à faire pour le crénage.
 
 #### F03 — `Dq9Blit4bpp` : un accès bus par pixel
 `src/hooks/frame_rate.cpp:299` · site `dq9_arm9.toml:585`
@@ -182,7 +185,11 @@ par pixel — donc classification + `memcpy` + provenance d'écriture par pixel.
   au lieu d'une classification complète. Le chemin rapide garde les mêmes
   effets de bord que `bus_write_u8` : miroir `0x027E0000`, octet, puis
   `nds_busf_note_write`. Hors RAM principale (VRAM, palette) on repasse par le
-  bus. Pas encore de test binaire des tuiles → à valider en jeu.
+  bus. Un test de non-régression binaire (`tests/blit_4bpp_test.cpp`, cible
+  `dq9_blit_4bpp`) compare le chemin rapide au chemin bus pixel par pixel sur
+  3000 tuiles variées, dont un buffer hors RAM principale : égalité sur tous
+  les octets de destination, le pointeur source et y. F03 est donc livré côté
+  code ; le gain reste à mesurer en jeu (M0/M3).
 
 #### F04 — Écritures redondantes qui invalident les caches de code
 `src/hooks/camera_zoom.cpp:301` (`Dq9CameraDistanceFog`),
@@ -649,7 +656,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 | M0 instrumentation | **outillage livré et couvert par des tests, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. Corrigé : un leg n'est plus invalidé par le SIGTERM que le harnais envoie lui-même (validité échantillonnée avant `terminate`, vérifiée avec un processus factice : terminaison propre → valide, sortie en cours de leg → invalide). La baseline exige la ROM YDQP. |
 | M1 PGO | **outillage livré, mesure bloquée** | `scripts/build.py --pgo generate|use` : flags vérifiés (argparse, refus clang, jeu de `-DNDS_PGO_*` conforme à `docs/pgo_release_pipeline.md`) ; les 3 passes et le A/B exigent ROM + GCC/MinGW. |
 | M2 composition 2e écran | **tranche arithmétique livrée** | `src/hooks/screen_layouts_math.h` + `tests/screen_layouts_math_test.cpp` ; `ctest -R dq9_layout_math` passe (égalité bit à bit sur tout l'espace d'entrée, 1,5 s) ; `screen_layouts.cpp` compile (`-fsyntax-only`). Pistes structurelles d–f en attente de mesure. |
-| M3 hooks chauds | **partiel livré** | F01 crénage et F02 tas : une lecture 32 bits par entrée alignée, sémantique de registres inchangée ; F04 gardes d'écriture dans `camera_zoom.cpp`. F03 blit 4bpp non commencé. `-fsyntax-only` passe sur `frame_rate.cpp` et `camera_zoom.cpp` ; gain non mesuré (exige la ROM). |
+| M3 hooks chauds | **partiel livré** | F01 crénage : lecture 32 bits par entrée alignée + déroulé ×4 ; F02 tas : lectures groupées + micro-cache direct + mémoïsation des littéraux ; F03 blit 4bpp livré (fenêtre de destination résolue une fois par appel + test binaire `dq9_blit_4bpp` vert) ; F04 gardes d'écriture dans `camera_zoom.cpp`. `-fsyntax-only` passe sur `frame_rate.cpp` et `camera_zoom.cpp` ; gain non mesuré (exige la ROM). |
 | M4 hooks par frame | **livré (code)** | F06 bornes de carte mémorisées par clé de 8 mots, F07 sortie rapide de `HoverTabs` + `std::bit_cast`. `-fsyntax-only` passe sur `mouse_menus.cpp` ; comportement à vérifier en jeu (survol des onglets, pan de carte). |
 | M5 build/itération | **partiel livré** | `--jobs auto` (heuristique RAM, profils vérifiés), avertissement cache compilateur, `--release` documenté. Gain non mesuré (exige la ROM) ; scan parallélisé et cascade `--preceding-dispatch` restants. |
 | M6 framework | non commencé | — |

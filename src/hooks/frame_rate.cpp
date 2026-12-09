@@ -225,14 +225,41 @@ uint32_t CmpFlags(uint32_t a, uint32_t b) {
 NDS_TITLE_HOOK bool Dq9HeapBlockLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
                                        uint32_t* r3, uint32_t* cpsr) {
     const uint32_t nzcv_mask = kCpsrN | kCpsrZ | kCpsrC | kCpsrV;
-    const uint32_t off = *r1 - bus_read_u32(kHeapBaseLiteral);
+    // The two ITCM literals (heap base and block table) are fixed once the
+    // game has initialised; read them a single time and reuse them afterwards.
+    static uint32_t s_heap_base = 0u;
+    static uint32_t s_heap_table = 0u;
+    static bool s_literals_ready = false;
+    static uint32_t s_cache_off = 0u;
+    static uint32_t s_cache_entry = 0u;
+    static uint32_t s_cache_i = 0u;
+    static bool s_cache_valid = false;
+    if (!s_literals_ready) {
+        s_heap_base = bus_read_u32(kHeapBaseLiteral);
+        s_heap_table = bus_read_u32(kHeapTableLiteral);
+        s_literals_ready = true;
+    }
+    const uint32_t off = *r1 - s_heap_base;
     *r2 = off;
     if (off >= kHeapSpan) {
         *r0 = 0u;
         *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(off, kHeapSpan);
+        s_cache_valid = false;
         return true;
     }
-    uint32_t entry = bus_read_u32(kHeapTableLiteral);
+    uint32_t entry = s_heap_table;
+    // Direct-mapped micro-cache: the last successful offset -> entry. A free
+    // clears the live bit, so a cached entry is only reused while it is live.
+    if (s_cache_valid && s_cache_off == off && s_cache_entry != 0u) {
+        if (bus_read_u16(s_cache_entry + 4u) & 1u) {
+            *r0 = s_cache_entry;
+            *r1 = off;
+            *r3 = s_cache_i;
+            *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(off, off);
+            return true;
+        }
+        s_cache_valid = false;
+    }
     // The offset is the u16 at +0 and the live flag the u16 at +4. When the
     // table is word-aligned, three 32-bit reads cover a pair of 6-byte
     // entries (offset, flag, offset, flag): 3 reads for 2 entries instead of
@@ -252,6 +279,10 @@ NDS_TITLE_HOOK bool Dq9HeapBlockLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
                     *r0 = entry;
                     *r3 = i;
                     *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
+                    s_cache_off = off;
+                    s_cache_entry = entry;
+                    s_cache_i = i;
+                    s_cache_valid = true;
                     return true;
                 }
             }
@@ -262,6 +293,10 @@ NDS_TITLE_HOOK bool Dq9HeapBlockLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
                     *r0 = entry + kHeapEntrySize;
                     *r3 = i + 1u;
                     *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
+                    s_cache_off = off;
+                    s_cache_entry = entry + kHeapEntrySize;
+                    s_cache_i = i + 1u;
+                    s_cache_valid = true;
                     return true;
                 }
             }
@@ -270,18 +305,23 @@ NDS_TITLE_HOOK bool Dq9HeapBlockLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
         for (uint32_t i = 0u; i < kHeapEntries; ++i, entry += kHeapEntrySize) {
             *r1 = bus_read_u16(entry + 4u);
             if ((*r1 & 1u) == 0u) continue;
-            *r1 = bus_read_u16(entry);
-            if (*r1 == off) {
-                *r0 = entry;
-                *r3 = i;
-                *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
-                return true;
-            }
+                            *r1 = bus_read_u16(entry);
+                if (*r1 == off) {
+                    *r0 = entry;
+                    *r3 = i;
+                    *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
+                    s_cache_off = off;
+                    s_cache_entry = entry;
+                    s_cache_i = i;
+                    s_cache_valid = true;
+                    return true;
+                }
         }
     }
     *r0 = 0u;
     *r3 = kHeapEntries;
     *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(kHeapEntries, kHeapEntries);
+    s_cache_valid = false;
     return true;
 }
 
@@ -315,7 +355,17 @@ NDS_TITLE_HOOK bool Dq9KerningLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
         return true;
     };
     if ((entry & 3u) == 0u) {
-        for (uint32_t i = 0u; i < count; ++i, entry += 4u)
+        // Unroll 4 entries per iteration: one 32-bit read per entry, and an
+        // early exit on the first match. The tail (count % 4) is handled by
+        // the scalar loop below.
+        uint32_t i = 0u;
+        for (; i + 4u <= count; i += 4u, entry += 16u) {
+            if (scan(entry, i, bus_read_u32(entry))) return true;
+            if (scan(entry + 4u, i + 1u, bus_read_u32(entry + 4u))) return true;
+            if (scan(entry + 8u, i + 2u, bus_read_u32(entry + 8u))) return true;
+            if (scan(entry + 12u, i + 3u, bus_read_u32(entry + 12u))) return true;
+        }
+        for (; i < count; ++i, entry += 4u)
             if (scan(entry, i, bus_read_u32(entry))) return true;
     } else {
         for (uint32_t i = 0u; i < count; ++i, entry += 4u)
@@ -332,103 +382,8 @@ NDS_TITLE_HOOK bool Dq9KerningLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
     return true;
 }
 
-namespace {
-
-int32_t S16(uint32_t v) { return static_cast<int16_t>(static_cast<uint16_t>(v)); }
-
-}  // namespace
-
-// At the entry of the 4bpp blitter 0x0204E1D8: r0 = the buffer descriptor,
-// r1 = the source bitmap (one byte per pair of pixels), r2 = x, r3 = y; on the
-// stack w, h, the source mask for odd columns and the one for even columns.
-// It runs the guest loop natively, step for step, and returns true
-// (the bank then does `bx lr`, as the original's pop {pc}). r0, r4-r11 and
-// sp are as the guest leaves them; r1, r3 and r12 get their final values.
-NDS_TITLE_HOOK bool Dq9Blit4bpp(uint32_t* r0, uint32_t* r1, uint32_t* r2,
-                                uint32_t* r3, uint32_t* r12, uint32_t* sp) {
-    if (*r1 == 0u) return true;
-    const uint32_t desc = *r0;
-    const int32_t w = static_cast<int32_t>(bus_read_u32(*sp + 0u));
-    const int32_t h = static_cast<int32_t>(bus_read_u32(*sp + 4u));
-    const uint32_t mask_odd = bus_read_u32(*sp + 8u);
-    const uint32_t mask_even = bus_read_u32(*sp + 0xCu);
-    const int32_t tiles_x = S16(bus_read_u16(desc + 0xA8u));
-    const int32_t tiles_y = S16(bus_read_u16(desc + 0xAAu));
-    const uint32_t buf = bus_read_u32(desc + 8u);
-    // The tile buffer lives in main RAM in the common case, so the whole
-    // call goes through the same fast window: resolve it once here instead of
-    // classifying every pixel. Each pixel then only checks that its address
-    // stays inside main RAM; anything else (VRAM, palette, a buffer that
-    // leaves the window) takes the bus path, so the GPU2D effects are not
-    // short-circuited.
-    const bool buf_fast = !g_runtime_deep_trace && g_busf_main.data != nullptr;
-    const uint32_t buf_mask = g_busf_main.mask;
-    const bool x_odd = (*r2 & 1u) != 0u;
-    uint32_t src = *r1;
-    int32_t y = static_cast<int32_t>(*r3);
-    for (int32_t row = 0; row < h; row = S16(static_cast<uint32_t>(row) + 1u)) {
-        const int32_t ty = S16(static_cast<uint32_t>(y >> 3));
-        const bool row_ok = ty >= 0 && ty < tiles_y;
-        const int32_t y_byte = static_cast<int32_t>(
-            static_cast<uint32_t>(y & 7) << 18) >> 16;
-        // smulbb: the low halves, signed.
-        const int32_t base = S16(static_cast<uint32_t>(ty)) * tiles_x;
-        int32_t x = static_cast<int32_t>(*r2);
-        for (int32_t col = 0; col < w; col = S16(static_cast<uint32_t>(col) + 1u)) {
-            const int32_t tx = S16(static_cast<uint32_t>(x >> 3));
-            const bool ok = (tx >= 0 && tx < tiles_x) || row_ok;
-            const int32_t tile = S16(static_cast<uint32_t>(base + tx));
-            const int32_t tile_bytes =
-                static_cast<int32_t>(static_cast<uint32_t>(tile) << 21) >> 16;
-            int32_t idx = S16(static_cast<uint32_t>(
-                (S16(static_cast<uint32_t>(x & 7) << 16 >> 16) >> 1) + tile_bytes));
-            idx = S16(static_cast<uint32_t>(idx + y_byte));
-            const uint32_t addr = buf + static_cast<uint32_t>(idx);
-            const bool odd_col = (col & 1) != 0;
-            if (ok) {
-                uint8_t* dst = nullptr;
-                uint32_t doff = 0u;
-                uint32_t b;
-                if (buf_fast && addr - 0x02000000u < 0x01000000u) {
-                    doff = addr & buf_mask;
-                    dst = g_busf_main.data + doff;
-                    b = *dst;
-                } else {
-                    b = bus_read_u8(addr);
-                }
-                const uint32_t old = b;
-                const uint32_t v =
-                    bus_read_u8(src) & (odd_col ? mask_odd : mask_even) & 0xFFu;
-                if (v != 0u) {
-                    if (x_odd) {
-                        b = odd_col ? ((b & 0xF0u) | (v >> 4))
-                                    : ((b & 0x0Fu) | ((v << 4) & 0xFFu));
-                    } else {
-                        b = odd_col ? ((b & 0x0Fu) | v) : ((b & 0xF0u) | v);
-                    }
-                }
-                if (dst) {
-                    // Same side effects as bus_write_u8: the 0x027E0000
-                    // live-state mirror, the byte, then the provenance.
-                    const uint8_t nb = static_cast<uint8_t>(b);
-                    if (addr >= 0x027E0000u && addr < 0x027E0040u)
-                        runtime_note_live_write(addr, 1u, static_cast<uint8_t>(old), nb);
-                    *dst = nb;
-                    nds_busf_note_write(&g_busf_main, doff, 1u);
-                } else {
-                    bus_write_u8(addr, static_cast<uint8_t>(b));
-                }
-            }
-            if (odd_col) ++src;
-            x = S16(static_cast<uint32_t>(x) + 1u);
-        }
-        y = S16(static_cast<uint32_t>(y) + 1u);
-    }
-    *r1 = src;
-    *r3 = static_cast<uint32_t>(y);
-    *r12 = buf;
-    return true;
-}
+// Dq9Blit4bpp now lives in src/hooks/dq9_blit_4bpp.cpp (extracted so it
+// can be tested on its own).
 
 namespace {
 
