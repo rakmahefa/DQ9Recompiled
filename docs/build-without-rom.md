@@ -62,8 +62,26 @@ publishing changes.
    `dq9.nds` as a release asset named exactly `dq9.nds`. Its SHA-1 must be
    `ff761d349709f329c8ac4bd0023fdce21861e8a1`; the workflow checks it and
    deletes a mismatch.
+
+   Check the dump before you upload it: only the Europe image builds, because
+   `tools/prepare_dq9.py` refuses every other ROM.
+
+   | dump | game code | SHA-1 | use |
+   |---|---|---|---|
+   | Europe | `YDQP` | `ff761d349709f329c8ac4bd0023fdce21861e8a1` | builds |
+   | USA | `YDQE` | `c7c3014c237900c8281289b8bc76a781969b6278` | runs only, on a build made from the Europe ROM |
+   | Japan | `YDQJ` | `4b219246c06343ad56cedfb183ea3bd737776eda` | runs only (experimental) |
+
+   ```bash
+   sha1sum dq9.nds
+   ```
+
+   The asset must be the raw `.nds`: the fetch step asks for `dq9.nds` and
+   decompresses nothing, so run `zstd -d dq9.nds.zst` first.
 2. Create a fine-grained token with `Contents: read` on that repository only,
-   and add it as the `ASSETS_TOKEN` secret of the project repository.
+   and add it as the `ASSETS_TOKEN` secret of the project repository. The
+   workflow reads that name only: a secret called `PAT` or `GITHUB_TOKEN` is
+   not used.
 3. Settings → Secrets and variables → Actions → **Variables**:
    `ASSETS_REPO=you/dq9-assets`, `ASSETS_RELEASE=<tag of that release>`
    (or leave `ASSETS_RELEASE` empty for the latest one).
