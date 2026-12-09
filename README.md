@@ -99,6 +99,9 @@ Put your ROM in the repository root as `dq9.nds`, then:
 python3 scripts/build.py
 ```
 
+Check a dump before you use it: `python3 tools/check_nds.py dq9.nds` prints
+its title, game code and SHA-1, and says whether the build can use it.
+
 The first build unpacks `dq9.nds` into `assets/YDQP/` and builds from that
 folder from then on (`dq9.nds` is no longer needed). A runner started from
 the repository finds `assets/YDQP/` on its own.

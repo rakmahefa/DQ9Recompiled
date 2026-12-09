@@ -23,11 +23,13 @@ on:
         type: boolean
         default: false
 env:
-  # The ROM is not in git: it comes from a release of a private repository
-  # (vars.ASSETS_REPO, read with secrets.ASSETS_TOKEN), checked against the
-  # SHA-1 scripts/build.py expects, and cached between runs.
-  ASSETS_REPO: ${{ vars.ASSETS_REPO }}
-  ASSETS_RELEASE: ${{ vars.ASSETS_RELEASE }}
+  # The ROM is not in git: it comes from a release of a private repository,
+  # checked against the SHA-1 scripts/build.py expects, and cached between
+  # runs. These defaults point at this fork's own assets repository, read
+  # with secrets.ASSETS_TOKEN (else secrets.PAT), so a run needs no
+  # repository setup; set the variables to use another repository.
+  ASSETS_REPO: ${{ vars.ASSETS_REPO || 'rakmahefa/roms' }}
+  ASSETS_RELEASE: ${{ vars.ASSETS_RELEASE || 'v1.0' }}
   ROM_PATH: dq9.nds
   ROM_SHA1: ff761d349709f329c8ac4bd0023fdce21861e8a1
   ROM_CACHE_KEY: dq9-rom-v1
@@ -42,9 +44,10 @@ env:
   # MSVC 14.52's STL rejects Clang < 22 (STL1000), but the Windows image
   # ships LLVM 20; the Windows leg explicitly upgrades to this version.
   LLVM_VERSION: "22.1.8"
-  # The android-arm64 leg only runs its steps when vars.ANDROID_BUILD is
-  # 'true', so it can be switched off without editing the workflow.
-  ANDROID_BUILD: ${{ vars.ANDROID_BUILD == 'true' }}
+  # The android-arm64 leg runs its steps when ANDROID_BUILD is 'true', which
+  # it is by default; the variable set to 'false' switches it off without
+  # editing the workflow.
+  ANDROID_BUILD: ${{ vars.ANDROID_BUILD || 'true' }}
 
 jobs:
   build:
@@ -106,7 +109,7 @@ jobs:
 
       - name: Skip (Android build not enabled)
         if: matrix.platform == 'android-arm64' && env.ANDROID_BUILD != 'true'
-        run: echo "::notice::android-arm64 skipped; set the ANDROID_BUILD repository variable to 'true' once the runner builds for Android."
+        run: echo "::notice::android-arm64 skipped; the ANDROID_BUILD repository variable is set to 'false'."
 
       - name: Install dependencies (Linux)
         if: startsWith(matrix.platform, 'linux')
@@ -233,7 +236,7 @@ jobs:
       - name: Fetch the ROM
         if: (matrix.platform != 'android-arm64' || env.ANDROID_BUILD == 'true') && steps.rom-cache.outputs.cache-hit != 'true'
         env:
-          GH_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+          GH_TOKEN: ${{ secrets.ASSETS_TOKEN || secrets.PAT }}
         shell: bash
         run: |
           for attempt in 1 2 3 4 5; do
@@ -248,7 +251,10 @@ jobs:
           import hashlib, os, sys
           path = os.environ["ROM_PATH"]
           if not os.path.exists(path):
-              sys.exit(f"{path} could not be fetched")
+              repo = os.environ["ASSETS_REPO"]
+              tag = os.environ.get("ASSETS_RELEASE") or "(newest release)"
+              sys.exit(f"{path} is not in the release {tag} of {repo}: check "
+                       "the asset name, and secrets.ASSETS_TOKEN or secrets.PAT")
           digest = hashlib.sha1(open(path, "rb").read()).hexdigest()
           if digest != os.environ["ROM_SHA1"]:
               os.remove(path)
@@ -268,7 +274,7 @@ jobs:
       - name: Fetch the Discord Social SDK (Android)
         if: matrix.platform == 'android-arm64' && env.ANDROID_BUILD == 'true'
         env:
-          GH_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+          GH_TOKEN: ${{ secrets.ASSETS_TOKEN || secrets.PAT }}
         shell: bash
         run: |
           mkdir -p android/app/libs
