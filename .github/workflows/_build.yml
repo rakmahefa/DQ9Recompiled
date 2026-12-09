@@ -239,27 +239,45 @@ jobs:
           GH_TOKEN: ${{ secrets.ASSETS_TOKEN || secrets.PAT }}
         shell: bash
         run: |
+          # Any asset named dq9*.nds is a candidate, so the name does not have
+          # to be exact (dq9.nds, dq9-eu.nds, ...): the one whose SHA-1 matches
+          # is copied to $ROM_PATH, and every candidate is printed with its
+          # header, so a wrong dump says which game it is.
+          mkdir -p rom-assets
           for attempt in 1 2 3 4 5; do
             if gh release download ${ASSETS_RELEASE:+"$ASSETS_RELEASE"} \
-                --repo "$ASSETS_REPO" --pattern "$ROM_PATH" --clobber; then
+                --repo "$ASSETS_REPO" --pattern 'dq9*.nds' \
+                --dir rom-assets --clobber; then
               break
             fi
             echo "Attempt $attempt failed; retrying in $((attempt * 15))s"
             sleep $((attempt * 15))
           done
           python3 - <<'EOF'
-          import hashlib, os, sys
-          path = os.environ["ROM_PATH"]
-          if not os.path.exists(path):
-              repo = os.environ["ASSETS_REPO"]
-              tag = os.environ.get("ASSETS_RELEASE") or "(newest release)"
-              sys.exit(f"{path} is not in the release {tag} of {repo}: check "
-                       "the asset name, and secrets.ASSETS_TOKEN or secrets.PAT")
-          digest = hashlib.sha1(open(path, "rb").read()).hexdigest()
-          if digest != os.environ["ROM_SHA1"]:
-              os.remove(path)
-              sys.exit(f"{path} has SHA-1 {digest}, expected {os.environ['ROM_SHA1']}")
-          print(f"Fetched {path} ({os.path.getsize(path)} bytes)")
+          import hashlib, os, shutil, sys
+          from pathlib import Path
+
+          want = os.environ["ROM_SHA1"]
+          rom = os.environ["ROM_PATH"]
+          repo = os.environ["ASSETS_REPO"]
+          tag = os.environ.get("ASSETS_RELEASE") or "(newest release)"
+          candidates = sorted(Path("rom-assets").glob("dq9*.nds"))
+          if not candidates:
+              sys.exit(f"no dq9*.nds asset in the release {tag} of {repo}: "
+                       "check the asset name, and secrets.ASSETS_TOKEN or secrets.PAT")
+          for path in candidates:
+              data = path.read_bytes()
+              digest = hashlib.sha1(data).hexdigest()
+              title = data[0:12].rstrip(b"\0").decode("ascii", "replace")
+              code = data[12:16].decode("ascii", "replace")
+              print(f"{path.name}: {len(data)} bytes, {title!r} ({code}), "
+                    f"SHA-1 {digest}")
+              if digest == want:
+                  shutil.copyfile(path, rom)
+                  print(f"Using {path.name} as {rom}")
+                  break
+          else:
+              sys.exit(f"none of the dq9*.nds assets has SHA-1 {want}")
           EOF
 
       - name: Build (desktop)
