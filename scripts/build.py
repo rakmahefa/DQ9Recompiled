@@ -304,16 +304,19 @@ def drop_stale_cache(build_dir, source_dir):
     if not os.path.exists(cache):
         return
     want = cmake_path(os.path.abspath(source_dir)).lower()
+    home = None
     with open(cache, encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
-                if line.split("=", 1)[1].strip().lower() != want:
-                    print(f"{build_dir}/ was configured from another folder: "
-                          "reconfiguring it")
-                    os.remove(cache)
-                    shutil.rmtree(os.path.join(build_dir, "CMakeFiles"),
-                                  ignore_errors=True)
-                return
+                home = line.split("=", 1)[1].strip().lower()
+                break
+    # Removed once closed: Windows refuses to delete an open file.
+    if home is not None and home != want:
+        print(f"{build_dir}/ was configured from another folder: "
+              "reconfiguring it")
+        os.remove(cache)
+        shutil.rmtree(os.path.join(build_dir, "CMakeFiles"),
+                      ignore_errors=True)
 
 
 def build_banks(args, compilers, python):

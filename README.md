@@ -144,3 +144,6 @@ A built `nds_runner` links GPL-3.0-or-later code from melonDS, so it can only be
 distributed under **GPL-3.0-or-later**; see [`LICENSE-GPL`](LICENSE-GPL). If you
 distribute a build, ship `LICENSE-GPL` with it and make the corresponding source
 available. The submodules carry their own licenses.
+
+The macOS app bundles [MoltenVK](https://github.com/KhronosGroup/MoltenVK),
+under the Apache-2.0 License.

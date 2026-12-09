@@ -158,3 +158,116 @@ address = 0x02171C98      # cmp r0, #0 (child exchange, after bl 0x0205E498)
 mode = "arm"
 name = "Dq9CanvassSendGrace"
 registers = ["r0", "r6"]
+
+# The character editor task (0x0217E6B0) run for Profile Settings'
+# Appearance row: no bar menu after it. Handler:
+# src/hooks/appearance_edit.cpp.
+[[hook]]
+address = 0x0217ED74      # ldr r0, [r5, #0x1C] (step 5: queue the bar's menu)
+mode = "arm"
+name = "Dq9AppearanceNoBarMenu"
+on_true = "jump"
+jump_address = 0x0217ED94 # mov r0, r5; bl 0x0217E67C
+
+[[hook]]
+address = 0x0217EE30      # add r0, r7, #0x3000 (the task is done)
+mode = "arm"
+name = "Dq9AppearanceDone"
+
+[[hook]]
+address = 0x0217E750      # mov r1, #0 (step 1: the fade to black done; r7 = field)
+mode = "arm"
+name = "Dq9AppearanceFadedOut"
+registers = ["r7"]
+
+# The editor task's handler returning after the task is done: its epilogue
+# done here (r4-r7, sp, lr from its frame) and on to the overlay pop
+# 0x020A1E64 (r0 = 1: reload what was under ov3) through r12, which returns
+# to the field's dispatcher, outside the overlay it replaces.
+[[hook]]
+address = 0x0217EE6C      # add sp, sp, #0x2C ; ldmia sp!, {r4-r7, pc}
+mode = "arm"
+name = "Dq9AppearancePopOverlay"
+registers = ["r0", "r4", "r5", "r6", "r7", "r12", "sp", "lr"]
+on_true = "jump"
+jump_address = 0x02154454 # bx r12 (a veneer's)
+
+# Step 6 of the editor task, the editor gone and before the field shows
+# again: the field's texture memory, emptied for the editor at step 1
+# (Dq9AppearanceFadedOut), is put back.
+[[hook]]
+address = 0x0217EDE4      # mov r0, r7 (step 6, the wait over)
+mode = "arm"
+name = "Dq9AppearanceRestoreVram"
+
+# Patty's "Edit a Friend" row (src/hooks/appearance_edit.cpp; the menu's
+# items in dq9_arm9.toml): its choice window, the lists of Drop Off and
+# Part With to pick the friend, then the editor started as Recruit does.
+[[hook]]
+address = 0x02161104      # movs r1, r0 (r0 = Patty's message, r6 = the scene)
+mode = "arm"
+name = "Dq9FriendMessage"
+registers = ["r0", "r6"]
+
+[[hook]]
+address = 0x02162094      # add r0, r8, #0x400 (the menu's window id chosen, scene+0x488)
+mode = "arm"
+name = "Dq9FriendMenuWindow"
+registers = ["r8"]
+
+[[hook]]
+address = 0x0216214C      # add r0, r8, #0x400 ; ldrsh r0, [r0, #0x8A] (the switch on the chosen item)
+mode = "arm"
+name = "Dq9FriendChoose"
+registers = ["r8"]
+on_true = "jump"
+jump_address = 0x0216247C # the cases' common end
+
+[[hook]]
+address = 0x0216249C      # cmps r0, #0 (r0 = B pressed in the menu; r8 = the scene)
+mode = "arm"
+name = "Dq9FriendMenuBack"
+registers = ["r0", "r8"]
+
+[[hook]]
+address = 0x021623DC      # b 0x0216247C (Part With's case done; r8 = the scene)
+mode = "arm"
+name = "Dq9FriendStoredList"
+registers = ["r8"]
+
+[[hook]]
+address = 0x021622BC      # ldrsh r0, [sp, #4] (Drop Off's case: room in the list?)
+mode = "arm"
+name = "Dq9FriendPartyRoom"
+on_true = "jump"
+jump_address = 0x021622E0 # mov r0, r7 (the list shown)
+
+[[hook]]
+address = 0x02163608      # ldr r0, =0x02108760 (Part With: r4 = the chosen record, r5 = the scene)
+mode = "arm"
+name = "Dq9FriendStoredChosen"
+registers = ["r4", "r5"]
+on_true = "jump"
+jump_address = 0x02163664 # ldm sp!, {r3-r5, pc}
+
+[[hook]]
+address = 0x02162D3C      # bl 0x02161544 (Drop Off: the chosen member at scene+0x482; r6 = the scene)
+mode = "arm"
+name = "Dq9FriendPartyChosen"
+registers = ["r6"]
+on_true = "jump"
+jump_address = 0x02162D7C # ldm sp!, {r3-r7, pc}
+
+[[hook]]
+address = 0x02162FE8      # cmps r0, #0 (Recruit's step 1: r0 = an item chosen, r6 = the scene)
+mode = "arm"
+name = "Dq9FriendLaunch"
+registers = ["r0", "r6"]
+
+[[hook]]
+address = 0x02161E2C      # ldrb r0, [r10, #0x4A1] (the scene set up; how it was entered)
+mode = "arm"
+name = "Dq9FriendBack"
+registers = ["r10"]
+on_true = "jump"
+jump_address = 0x02161FC4 # the setup's end

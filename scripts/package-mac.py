@@ -38,6 +38,11 @@ FILES_IN_RESOURCES = ["LICENSE", "LICENSE-GPL", "README.md"]
 # banner icon becomes the app's.
 ROM_DIR = os.path.join("assets", "YDQP")
 ICON_FILE = "AppIcon.icns"
+# Homebrew's MoltenVK, which Plume dlopens at run time (so otool -L misses it).
+MOLTENVK_CANDIDATES = (
+    "/opt/homebrew/lib/libMoltenVK.dylib",
+    "/usr/local/lib/libMoltenVK.dylib",
+)
 
 
 def run(cmd, **kwargs):
@@ -57,12 +62,49 @@ def linked_libraries(binary):
     return libs
 
 
-def bundle_libraries(exe, frameworks_dir):
+def locate_moltenvk():
+    for candidate in MOLTENVK_CANDIDATES:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def bundle_moltenvk(resources_dir):
+    """Copies MoltenVK's Apache-2.0 license into Resources and returns the
+    dylib, for Contents/Frameworks (where PlumeHost.cpp looks). None without
+    one."""
+    dylib = locate_moltenvk()
+    if not dylib:
+        print("warning: libMoltenVK.dylib not found (brew install molten-vk); "
+              "the app's Plume renderer falls back to software 3D",
+              file=sys.stderr)
+        return None
+    # The Homebrew keg holding the real dylib keeps the license at its root.
+    keg = os.path.dirname(os.path.dirname(os.path.realpath(dylib)))
+    license_path = os.path.join(keg, "LICENSE")
+    if not os.path.isfile(license_path):
+        print(f"error: MoltenVK's LICENSE not found in {keg}", file=sys.stderr)
+        sys.exit(1)
+    shutil.copy2(license_path, os.path.join(resources_dir, "LICENSE-MoltenVK"))
+    return dylib
+
+
+def bundle_libraries(exe, frameworks_dir, extra_libraries=()):
     """Copies the executable's non-system dylibs (and theirs) into
-    Contents/Frameworks and points every reference at the copies."""
+    Contents/Frameworks and points every reference at the copies.
+    `extra_libraries` are copied too, though nothing links them."""
     os.makedirs(frameworks_dir, exist_ok=True)
     pending = [exe]
     done = set()
+    for path in extra_libraries:
+        base = os.path.basename(path)
+        done.add(base)
+        print(f"+ cp {path} Contents/Frameworks/")
+        target = os.path.join(frameworks_dir, base)
+        shutil.copy2(path, target)
+        os.chmod(target, 0o755)
+        run(["install_name_tool", "-id", f"@rpath/{base}", target])
+        pending.append(target)
     while pending:
         binary = pending.pop()
         for name in linked_libraries(binary):
@@ -148,7 +190,9 @@ def build_app(app_path, version):
     for name in FILES_IN_RESOURCES:
         shutil.copy2(os.path.join(ROOT, name), resources)
     has_icon = write_icon(resources)
-    bundle_libraries(exe, os.path.join(contents, "Frameworks"))
+    frameworks = os.path.join(contents, "Frameworks")
+    moltenvk = bundle_moltenvk(resources)
+    bundle_libraries(exe, frameworks, [moltenvk] if moltenvk else [])
     write_info_plist(contents, version, has_icon)
 
     # --deep is deprecated for real identities but right for an ad-hoc pass

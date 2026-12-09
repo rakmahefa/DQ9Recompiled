@@ -11,6 +11,22 @@ quit = "Salir del juego"
 [camp_menu]
 options_description = "Permite cambiar los ajustes generales, de pantalla y de controles."
 
+[profile_settings]
+appearance = "Apariencia"
+editor_title = "Cambiar apariencia"
+editor_confirm = "<^?>Adoptar esta apariencia?"
+
+[patty]
+row = "Cambiar aspecto"
+party = "Miembro del grupo"
+other = "Otra persona"
+list_title = "Cambiar..."
+ask = "Muy bien<,> <^?>a qui<'e>n le cambiamos el aspecto?"
+none = "<^?>Eh? No hay nadie esperando en tu lista<,> cari<~n>o."
+done = "<^!>Listo! <^!>Qu<'e> buena pinta!"
+editor_title = "Cambiar aspecto de un amigo"
+editor_confirm = "<^?>Adoptar esta apariencia?"
+
 [options]
 cat_general = "General"
 cat_display = "Pantalla"

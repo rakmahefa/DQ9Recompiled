@@ -30,3 +30,35 @@ address = 0x02188F44      # add r0, r6, #3 (r6 = what the pen hit)
 mode = "arm"
 name = "Dq9MouseMenuCharHit"
 registers = ["r6"]
+
+# The editor run on the player's character, for Profile Settings' Appearance
+# row (handler: src/hooks/appearance_edit.cpp): it starts from the
+# character's looks, gender and name, and Yes writes them
+# back instead of adding a character to the list.
+[[hook]]
+address = 0x02185940      # ldr r0, [r9, #0xD88] (the choices' defaults set; r9 = cc)
+mode = "arm"
+name = "Dq9AppearanceLoad"
+registers = ["r9"]
+
+# Its title and last question are pictures about companions: the pacs that
+# hold them get this row's text before the editor reads them.
+[[hook]]
+address = 0x02185D38      # ldrb r1, [r9, #0xD95] (the top screen's pac opened, at [sp+0x34])
+mode = "arm"
+name = "Dq9AppearancePacOpened"
+registers = ["r9", "sp"]
+
+[[hook]]
+address = 0x021851F8      # mov r11, r0 (a page's pac opened, at [sp+0x34]; r9 = cc)
+mode = "arm"
+name = "Dq9AppearancePacOpened"
+registers = ["r9", "sp"]
+
+[[hook]]
+address = 0x021876AC      # mov r0, r4 (Yes on the confirmation, Patty's mode; r10 = cc)
+mode = "arm"
+name = "Dq9AppearanceApply"
+registers = ["r10"]
+on_true = "jump"
+jump_address = 0x02187A1C # ldr r1, [r10, #0xD9C]: "created", then the exit page
