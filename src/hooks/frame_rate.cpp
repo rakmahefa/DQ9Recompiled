@@ -233,27 +233,50 @@ NDS_TITLE_HOOK bool Dq9HeapBlockLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
         return true;
     }
     uint32_t entry = bus_read_u32(kHeapTableLiteral);
-    for (uint32_t i = 0u; i < kHeapEntries; ++i, entry += kHeapEntrySize) {
-        // The offset (u16 at +0) and the live flag (u16 at +4) come from one
-        // 32-bit read when the entry is word-aligned. Entries are 6 bytes
-        // apart, so half of them are; the others keep the two reads.
-        uint32_t offset, flag;
-        if ((entry & 3u) == 0u) {
-            const uint32_t word = bus_read_u32(entry);
-            offset = word & 0xFFFFu;
-            flag = word >> 16;
-        } else {
-            offset = bus_read_u16(entry);
-            flag = bus_read_u16(entry + 4u);
+    // The offset is the u16 at +0 and the live flag the u16 at +4. When the
+    // table is word-aligned, three 32-bit reads cover a pair of 6-byte
+    // entries (offset, flag, offset, flag): 3 reads for 2 entries instead of
+    // 4. The table does not move during the scan, so the alignment is
+    // decided once, before the loop; an unaligned table keeps the two 16-bit
+    // reads per entry.
+    if ((entry & 3u) == 0u) {
+        for (uint32_t i = 0u; i < kHeapEntries;
+             i += 2u, entry += 2u * kHeapEntrySize) {
+            const uint32_t w0 = bus_read_u32(entry);
+            const uint32_t w1 = bus_read_u32(entry + 4u);
+            const uint32_t w2 = bus_read_u32(entry + 8u);
+            *r1 = w1 & 0xFFFFu;
+            if ((*r1 & 1u) != 0u) {
+                *r1 = w0 & 0xFFFFu;
+                if (*r1 == off) {
+                    *r0 = entry;
+                    *r3 = i;
+                    *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
+                    return true;
+                }
+            }
+            *r1 = w2 >> 16;
+            if ((*r1 & 1u) != 0u) {
+                *r1 = w1 >> 16;
+                if (*r1 == off) {
+                    *r0 = entry + kHeapEntrySize;
+                    *r3 = i + 1u;
+                    *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
+                    return true;
+                }
+            }
         }
-        *r1 = flag;
-        if ((flag & 1u) == 0u) continue;
-        *r1 = offset;
-        if (offset == off) {
-            *r0 = entry;
-            *r3 = i;
-            *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
-            return true;
+    } else {
+        for (uint32_t i = 0u; i < kHeapEntries; ++i, entry += kHeapEntrySize) {
+            *r1 = bus_read_u16(entry + 4u);
+            if ((*r1 & 1u) == 0u) continue;
+            *r1 = bus_read_u16(entry);
+            if (*r1 == off) {
+                *r0 = entry;
+                *r3 = i;
+                *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
+                return true;
+            }
         }
     }
     *r0 = 0u;
@@ -276,27 +299,30 @@ NDS_TITLE_HOOK bool Dq9KerningLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
     const uint32_t font = bus_read_u32(kFontTable + (*r2 << 2));
     const uint32_t count = bus_read_u32(font + 8u);
     uint32_t entry = bus_read_u32(font + 0xCu);
-    for (uint32_t i = 0u; i < count; ++i, entry += 4u) {
-        // The key (u16 at +0) and the adjustment (s8 at +2) come from one
-        // 32-bit read when the entry is word-aligned: the table starts at
-        // font+0xC and steps by 4, so it is unless the font is not.
-        uint32_t word;
-        if ((entry & 3u) == 0u) {
-            word = bus_read_u32(entry);
-        } else {
-            word = bus_read_u16(entry) |
-                   (static_cast<uint32_t>(bus_read_u8(entry + 2u)) << 16);
-        }
+    // The key (u16 at +0) and the adjustment (s8 at +2) come from one
+    // 32-bit read when the entry is word-aligned. The table steps by 4
+    // bytes, so the alignment of the first entry is the alignment of all of
+    // them: decide it once, before the loop.
+    auto scan = [&](uint32_t e, uint32_t i, uint32_t word) {
         *r1 = word & 0xFFFFu;
-        if (*r1 == key) {
-            *r0 = static_cast<uint32_t>(
-                static_cast<int32_t>(static_cast<int8_t>((word >> 16) & 0xFFu)));
-            *r2 = entry;
-            *r3 = count;
-            *r12 = i;
-            *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, key);
-            return true;
-        }
+        if (*r1 != key) return false;
+        *r0 = static_cast<uint32_t>(
+            static_cast<int32_t>(static_cast<int8_t>((word >> 16) & 0xFFu)));
+        *r2 = e;
+        *r3 = count;
+        *r12 = i;
+        *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, key);
+        return true;
+    };
+    if ((entry & 3u) == 0u) {
+        for (uint32_t i = 0u; i < count; ++i, entry += 4u)
+            if (scan(entry, i, bus_read_u32(entry))) return true;
+    } else {
+        for (uint32_t i = 0u; i < count; ++i, entry += 4u)
+            if (scan(entry, i,
+                     bus_read_u16(entry) |
+                         (static_cast<uint32_t>(bus_read_u8(entry + 2u)) << 16)))
+                return true;
     }
     *r0 = 0u;
     *r2 = entry;
@@ -329,6 +355,14 @@ NDS_TITLE_HOOK bool Dq9Blit4bpp(uint32_t* r0, uint32_t* r1, uint32_t* r2,
     const int32_t tiles_x = S16(bus_read_u16(desc + 0xA8u));
     const int32_t tiles_y = S16(bus_read_u16(desc + 0xAAu));
     const uint32_t buf = bus_read_u32(desc + 8u);
+    // The tile buffer lives in main RAM in the common case, so the whole
+    // call goes through the same fast window: resolve it once here instead of
+    // classifying every pixel. Each pixel then only checks that its address
+    // stays inside main RAM; anything else (VRAM, palette, a buffer that
+    // leaves the window) takes the bus path, so the GPU2D effects are not
+    // short-circuited.
+    const bool buf_fast = !g_runtime_deep_trace && g_busf_main.data != nullptr;
+    const uint32_t buf_mask = g_busf_main.mask;
     const bool x_odd = (*r2 & 1u) != 0u;
     uint32_t src = *r1;
     int32_t y = static_cast<int32_t>(*r3);
@@ -352,7 +386,17 @@ NDS_TITLE_HOOK bool Dq9Blit4bpp(uint32_t* r0, uint32_t* r1, uint32_t* r2,
             const uint32_t addr = buf + static_cast<uint32_t>(idx);
             const bool odd_col = (col & 1) != 0;
             if (ok) {
-                uint32_t b = bus_read_u8(addr);
+                uint8_t* dst = nullptr;
+                uint32_t doff = 0u;
+                uint32_t b;
+                if (buf_fast && addr - 0x02000000u < 0x01000000u) {
+                    doff = addr & buf_mask;
+                    dst = g_busf_main.data + doff;
+                    b = *dst;
+                } else {
+                    b = bus_read_u8(addr);
+                }
+                const uint32_t old = b;
                 const uint32_t v =
                     bus_read_u8(src) & (odd_col ? mask_odd : mask_even) & 0xFFu;
                 if (v != 0u) {
@@ -363,7 +407,17 @@ NDS_TITLE_HOOK bool Dq9Blit4bpp(uint32_t* r0, uint32_t* r1, uint32_t* r2,
                         b = odd_col ? ((b & 0x0Fu) | v) : ((b & 0xF0u) | v);
                     }
                 }
-                bus_write_u8(addr, static_cast<uint8_t>(b));
+                if (dst) {
+                    // Same side effects as bus_write_u8: the 0x027E0000
+                    // live-state mirror, the byte, then the provenance.
+                    const uint8_t nb = static_cast<uint8_t>(b);
+                    if (addr >= 0x027E0000u && addr < 0x027E0040u)
+                        runtime_note_live_write(addr, 1u, static_cast<uint8_t>(old), nb);
+                    *dst = nb;
+                    nds_busf_note_write(&g_busf_main, doff, 1u);
+                } else {
+                    bus_write_u8(addr, static_cast<uint8_t>(b));
+                }
             }
             if (odd_col) ++src;
             x = S16(static_cast<uint32_t>(x) + 1u);

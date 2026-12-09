@@ -133,10 +133,12 @@ soit ~10–15 instructions hôte par entrée, sur une table qui peut être longu
   invalidation au rechargement de police.
 - **Gain** : hypothèse 2–4× sur ce hook. Part dans la frame inconnue → M0.
 - **Risque** : faible si l'on conserve exactement `r0-r3`, `r12`, NZCV.
-- **État (2026-12-09)** : une seule lecture 32 bits par entrée (clé + `s8`),
-  avec repli sur les deux lectures quand l'entrée n'est pas alignée sur un
-  mot. `r1`, `r2`, `r3`, `r12` et NZCV sont écrits dans le même ordre qu'avant.
-  Le déroulé ×4 et l'index trié restent à faire.
+- **État (2026-12-09)** : l'alignement est décidé **une fois avant la boucle**
+  (la table avance de 4 octets, donc toutes les entrées ont la même
+  alignement) : une seule lecture 32 bits par entrée si la table est alignée
+  sur un mot, sinon les deux lectures. `r1`, `r2`, `r3`, `r12` et NZCV sont
+  écrits dans le même ordre qu'avant. Le déroulé ×4 et l'index trié restent à
+  faire.
 
 #### F02 — `Dq9HeapBlockLookup` : 128 entrées × 2 décodages
 `src/hooks/frame_rate.cpp:225` · site `dq9_arm9.toml:542`
@@ -150,10 +152,13 @@ chargement de modèle). Boucle : jusqu'à 128 entrées de 6 octets, avec
   `0x01FF8918`) qui ne changent pas après l'init.
 - **Gain** : hypothèse 1,5–3× sur le hook ; l'allocateur est appelé en rafale
   lors des transitions de scène.
-- **État (2026-12-09)** : une lecture 32 bits par entrée alignée (offset +
-  drapeau), deux lectures sinon ; `r1` reçoit toujours les mêmes valeurs dans
-  le même ordre. Le micro-cache et la mémoïsation des littéraux restent à
-  faire.
+- **État (2026-12-09)** : le drapeau est le `u16` en +4 (le code invité fait
+  `ldrh r1, [r0, #4]`), donc une lecture de 32 bits en +0 ne peut pas le
+  donner. L'alignement est décidé **une fois avant la boucle** : si la table
+  est alignée sur un mot, trois lectures 32 bits couvrent **deux** entrées de
+  6 octets (3 lectures pour 2 entrées au lieu de 4) ; sinon deux `ldrh` par
+  entrée. `r1`, `r3` et NZCV reçoivent les mêmes valeurs dans le même ordre.
+  Le micro-cache et la mémoïsation des littéraux restent à faire.
 
 #### F03 — `Dq9Blit4bpp` : un accès bus par pixel
 `src/hooks/frame_rate.cpp:299` · site `dq9_arm9.toml:585`
@@ -171,6 +176,13 @@ par pixel — donc classification + `memcpy` + provenance d'écriture par pixel.
 - **Gain** : hypothèse 2–5× sur le blit → directement le coût de redessin de la
   fenêtre de texte (qui est le poste n°1 documenté d'un menu à 60 FPS).
 - **Risque** : moyen ; exige des tests de non-régression binaire sur les tuiles.
+- **État (2026-12-09)** : la fenêtre de destination est résolue **une fois par
+  appel** (le buffer de tuiles est en RAM principale dans le cas courant),
+  puis chaque pixel ne fait qu'un test de plage `addr - 0x02000000 < 0x01000000`
+  au lieu d'une classification complète. Le chemin rapide garde les mêmes
+  effets de bord que `bus_write_u8` : miroir `0x027E0000`, octet, puis
+  `nds_busf_note_write`. Hors RAM principale (VRAM, palette) on repasse par le
+  bus. Pas encore de test binaire des tuiles → à valider en jeu.
 
 #### F04 — Écritures redondantes qui invalident les caches de code
 `src/hooks/camera_zoom.cpp:301` (`Dq9CameraDistanceFog`),
