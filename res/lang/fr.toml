@@ -11,6 +11,22 @@ quit = "Quitter le jeu"
 [camp_menu]
 options_description = "Permet de modifier les param<`e>tres g<'e>n<'e>raux, d'affichage et de commandes."
 
+[profile_settings]
+appearance = "Apparence"
+editor_title = "Changer d'apparence"
+editor_confirm = "Adopter cette apparence?"
+
+[patty]
+row = "Relooker un ami"
+party = "Un membre du groupe"
+other = "Quelqu<1>un d<1>autre"
+list_title = "Relooker..."
+ask = "Bon<,> qui va changer de look?"
+none = "Hein? Il n<1>y a personne qui attend sur ta liste<,> mon chou."
+done = "Et voil<`a>! Tr<`e>s chic!"
+editor_title = "Relooker un ami"
+editor_confirm = "Adopter cette apparence?"
+
 [options]
 cat_general = "G<'e>n<'e>ral"
 cat_display = "Affichage"

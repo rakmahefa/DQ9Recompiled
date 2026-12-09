@@ -25,6 +25,7 @@
 
 #include "l5_archive.h"
 #include "miniz.h"
+#include "progress.h"
 #include "release_recipe.h"
 #include "sha1.h"
 
@@ -340,6 +341,7 @@ bool Build(const Plan& plan, const fs::path& source, const fs::path& out,
         if (whole ? !LinkOrCopy(source / fs::path(*whole), dest)
                   : !WriteFile(dest, data.data(), data.size()))
             return Fail(error, "cannot write " + dest.string());
+        nds_progress_step(done + 1, plan.files.size());
         if (++done % 1000 == 0)
             std::fprintf(stderr, "[ja] %zu of %zu files\n", done, plan.files.size());
     }

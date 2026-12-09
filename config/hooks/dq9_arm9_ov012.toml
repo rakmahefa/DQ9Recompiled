@@ -75,3 +75,38 @@ address = 0x02184CD4      # add r2, r6, #0x1000 (closing all; r6 = scene)
 mode = "arm"
 name = "Dq9ChatClose"
 registers = ["r6"]
+
+# Profile Settings from the camp menu: an "Appearance" row before Confirm,
+# which opens the character editor (handler: src/hooks/appearance_edit.cpp;
+# the rest is in dq9_arm9_ov017.toml, dq9_arm9_ov003.toml and
+# dq9_arm9_ov009.toml). The menu window (state 1) is sized by 0x0218943C
+# from the table 0x0218B008 and its rows written by 0x021894B4.
+[[hook]]
+address = 0x0218945C      # add r0, r4, #0x1000 (after 0x021893B4 set the window's size; r4 = scene)
+mode = "arm"
+name = "Dq9AppearanceMenuSize"
+registers = ["r4"]
+
+[[hook]]
+address = 0x02189594      # cmp r6, #5 (r6 = the row, r9 = the text, r10 = scene)
+mode = "arm"
+name = "Dq9AppearanceMenuRow"
+registers = ["r6", "r9", "r10"]
+
+[[hook]]
+address = 0x021895EC      # bl 0x02041D04 (the line under the rows; [sp] = its y, 0x66)
+mode = "arm"
+name = "Dq9AppearanceMenuLine"
+registers = ["sp"]
+
+[[hook]]
+address = 0x02189604      # bl 0x02041D58 (the line between the columns; [sp] = its length, 0x66)
+mode = "arm"
+name = "Dq9AppearanceMenuColumnLine"
+registers = ["sp"]
+
+[[hook]]
+address = 0x02186B3C      # cmp r1, #5 (r1 = the chosen row; 5 = Confirm)
+mode = "arm"
+name = "Dq9AppearanceMenuChoose"
+registers = ["r1"]

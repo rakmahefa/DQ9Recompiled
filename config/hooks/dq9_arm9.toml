@@ -892,6 +892,33 @@ on_true = "jump"
 jump_address = 0x0206BEA8 # add r11, r11, #1 (the no-break path)
 on_false = "continue"
 
+# The same wrap takes a break point after a Japanese glyph too (it only took
+# one after a space or a hyphen: a space-less Japanese line ran past the
+# window). Handler: Dq9WrapAfterKanji, src/hooks/ja_font.cpp.
+[[hook]]
+address = 0x0206BEE0      # ldr r0, [sp+8] (the glyph was a hyphen)
+mode = "arm"
+name = "Dq9WrapAfterKanji"
+registers = ["r6", "r10"]
+on_true = "jump"
+jump_address = 0x0206BEEC # ldr r0, [sp+0x2C] (record the break point)
+on_false = "continue"
+
+# Grotto names in Japanese: prefix, suffix, noun (the two name builders
+# order the words by the firmware language, English or noun first).
+# Handler: Dq9GrottoNameOrder, src/hooks/ja_font.cpp.
+[[hook]]
+address = 0x020A52B0      # ldrb r2, [r4,#0x16] (after the word order switch)
+mode = "arm"
+name = "Dq9GrottoNameOrder"
+registers = ["sp"]
+
+[[hook]]
+address = 0x020A55D0      # the same in the second builder
+mode = "arm"
+name = "Dq9GrottoNameOrder"
+registers = ["sp"]
+
 # Inn guests as live character models. Handler: src/hooks/inn_guests.cpp.
 #
 # The NPC spawner (0x0203D038) builds each inn guest (type 4) as character
@@ -1047,3 +1074,36 @@ address = 0x02016C9C      # b 0x02016D30 (right edge's bounds are set)
 mode = "arm"
 name = "Dq9GrottoLavaRightBounds"
 registers = ["r5", "r7", "r9", "sp"]
+
+# Patty's "Edit a Friend" row: her menu is a layout menu read from
+# bm_lui.gp2. Its items' and windows' files get room for ours, which are
+# added once parsed; our rows' text replaces the string lookup. Handler:
+# src/hooks/appearance_edit.cpp (the rest in dq9_arm9_ov003.toml).
+[[hook]]
+address = 0x0207F584      # add r0, sp, #0 (the items' file about to be parsed: r5 = it, r4 = its size)
+mode = "arm"
+name = "Dq9FriendItemsData"
+registers = ["r5", "r4"]
+
+[[hook]]
+address = 0x0207F58C      # mov r0, r6 ; bl 0x0207F73C (the items parsed, links still ids; r6 = the items)
+mode = "arm"
+name = "Dq9FriendItems"
+registers = ["r6"]
+
+[[hook]]
+address = 0x0207EFD4      # add r0, sp, #0 (the windows' file about to be parsed: r5 = it, r4 = its size)
+mode = "arm"
+name = "Dq9FriendWindowsData"
+registers = ["r5", "r4"]
+
+[[hook]]
+address = 0x0207EFDC      # add sp, sp, #0x430 (the windows parsed, at [0x02108EDC])
+mode = "arm"
+name = "Dq9FriendWindows"
+
+[[hook]]
+address = 0x020816C8      # movs r6, r0 (r0 = a text item's string, r7 = the item)
+mode = "arm"
+name = "Dq9FriendItemText"
+registers = ["r0", "r7"]

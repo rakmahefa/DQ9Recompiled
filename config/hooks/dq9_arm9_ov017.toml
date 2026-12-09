@@ -154,3 +154,25 @@ address = 0x0218F0C0      # add r1, r7, #0x1D8 (r11 = scene+476 just set)
 mode = "arm"
 name = "Dq9InnGuestBuildHeap"
 registers = ["r7", "r11"]
+
+# The Profile Settings task's end, from the camp menu: when Appearance was
+# chosen it goes back to the field (as it does when scene+0x14BC is set:
+# the field's display and flags restored, no camp menu) and queues the
+# character editor task (Patty's, 0x18) to run next, as from the bar.
+# Handler: src/hooks/appearance_edit.cpp.
+[[hook]]
+address = 0x021C1980      # cmp r7, #0 (r7 = scene+0x14BC: back to the field; r6 = field)
+mode = "arm"
+name = "Dq9AppearanceQueue"
+registers = ["r7", "r6"]
+
+# Profile Settings from the camp menu pushes overlay index 3 (slot 0) and
+# pops it here, which on the overworld loads the battle overlay back in its
+# place. With Appearance chosen the pop is skipped, so the editor task's
+# code (ov3, same slot) stays loaded; the task's end does the pop.
+[[hook]]
+address = 0x021C1A4C      # mov r0, #1 ; bl 0x020A1E64 (pop the overlay stack, reloading)
+mode = "arm"
+name = "Dq9AppearanceKeepOverlay"
+on_true = "jump"
+jump_address = 0x021C1A54 # mov r0, #1 ; bl 0x020A1F5C

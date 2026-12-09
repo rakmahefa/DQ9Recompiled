@@ -13,3 +13,32 @@ address = 0x02189BE0      # cmp r0, #0 (r0 = 0x02094B5C, r10 = page)
 mode = "arm"
 name = "Dq9ProfilePageReady"
 registers = ["r0", "r10"]
+
+# The battle records' play times in Japanese: YDQJ's window places (its
+# background has 時間 and 分 where YDQP's hh:mm goes). Handler:
+# Dq9RecordsTimeWindow, src/hooks/ja_font.cpp.
+[[hook]]
+address = 0x02187174      # mov r4, r1 (play time window set, r0 = page + 0x100)
+mode = "arm"
+name = "Dq9RecordsTimeWindow"
+registers = ["r0"]
+
+[[hook]]
+address = 0x02187214      # strb r2, [r5, #0x1E7] (multiplayer time window set)
+mode = "arm"
+name = "Dq9RecordsTimeWindow"
+registers = ["r0"]
+
+# The battle records' counts in Japanese: YDQJ's row places, for its taller
+# font. Handler: Dq9RecordsRowY, src/hooks/ja_font.cpp.
+[[hook]]
+address = 0x02187EAC      # bl 0x02041AA0 (place the label: r2 = y, r7 = row)
+mode = "arm"
+name = "Dq9RecordsRowY"
+registers = ["r2", "r7"]
+
+[[hook]]
+address = 0x02187F18      # bl 0x02041AA0 (place the value)
+mode = "arm"
+name = "Dq9RecordsRowY"
+registers = ["r2", "r7"]

@@ -57,6 +57,13 @@ OTOKO = {b"IF_OTOKO": 0, b"ELSE_OTOKO": 1, b"END_OTOKO": 2,
          b"IF_OTOKO_HOST": 0, b"ELSE_OTOKO_HOST": 1, b"END_OTOKO_HOST": 2}
 PAL_CONDITION = re.compile(rb"<IF_(HERO_MALE|MALE|ADDRESSEE_MALE)>")
 
+# A speaker: a name of up to SPEAKER_MAX characters, then 「.
+SPEAKER_MAX = 16
+OPEN_QUOTE = "「".encode("cp932")
+FULL_SPACE = "　".encode("cp932")
+# (○: a name placeholder, a tag in YDQP; its name tabs hold none.)
+NOT_IN_NAME = {c.encode("cp932") for c in "　「」『』（）。、！？…：○"}
+
 
 def is_lead(c):
     return 0x81 <= c <= 0x9F or 0xE0 <= c <= 0xFC
@@ -357,11 +364,51 @@ def convert_spans(jp, pal=None, forced=None):
         else:
             out.append(("new", data, None))
 
+    # Speakers: YDQJ writes them in the line (ラヴィエル「...), its lines
+    # after the 「 as wide as the window, the next ones indented by a
+    # full-width space; YDQP's (//Pavo// ...) go in the window's name tab,
+    # out of the width. Where the English line has speakers (named, or its
+    # "*: " for others), a name at the start of the string or after a tag
+    # becomes YDQP's, and the indents go.
+    speakers = pal is not None and (b"//" in pal or b"*: " in pal)
+    is_speaker = False
+    speaker_end = -1
+
+    def speaker_at(i):
+        """The end of a speaker's name starting at cs[i] and the start of
+        its text (after the 「: the events' names take a space before it),
+        or None."""
+        for j in range(i, min(i + SPEAKER_MAX + 1, len(cs))):
+            if cs[j] == OPEN_QUOTE:
+                return (j, j + 1) if j > i else None
+            if cs[j] == b" " and j > i and j + 1 < len(cs) and cs[j + 1] == OPEN_QUOTE:
+                return j, j + 2
+            if cs[j] in NOT_IN_NAME or len(cs[j]) == 1 and not cs[j].isalnum():
+                return None
+        return None
+
     open_conditions = []  # the YDQP condition of each open <IF_OTOKO>
     used = 0
     i = 0
     while i < len(cs):
         c = cs[i]
+        # (A name right after a speaker's goes: YDQJ has "リッカ「リッカ「".)
+        tabbed = i == speaker_end
+        if speakers and (i == 0 or cs[i - 1] == b">" or tabbed):
+            found = speaker_at(i)
+            if found is not None:
+                if not tabbed:
+                    new(b"//")
+                    keep(i, found[0])
+                    new(b"// ")
+                is_speaker = True
+                i = speaker_end = found[1]
+                continue
+        if is_speaker and c == b"\\" and i + 2 < len(cs) and cs[i + 1] == b"n" \
+                and cs[i + 2] == FULL_SPACE:
+            keep(i, i + 2)
+            i += 3
+            continue
         if c == b"<":
             j = i + 1
             while j < len(cs) and cs[j] != b">":

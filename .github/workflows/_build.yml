@@ -45,6 +45,8 @@ env:
   DISCORD_SDK_AAR: discord_partner_sdk.aar
   DISCORD_SDK_SHA1: afda182472218faf9f15a6a3417a9b7a3bcfa02c
   SDL3_VERSION: "3.4.14"
+  # Minimum macOS for every cmake build (SDL3, runner), as in package-mac.py.
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
   # MSVC 14.52's STL rejects Clang < 22 (STL1000), but the Windows image
   # ships LLVM 20; the Windows leg explicitly upgrades to this version.
   LLVM_VERSION: "22.1.8"
@@ -182,7 +184,7 @@ jobs:
 
       - name: Install dependencies (macOS)
         if: startsWith(matrix.platform, 'mac-')
-        run: brew install cmake ninja
+        run: brew install cmake ninja molten-vk
 
       - name: Install LLVM, CMake, Ninja (Windows)
         if: matrix.platform == 'win-amd64'
@@ -231,7 +233,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: build-sdl3/install
-          key: sdl3-${{ env.SDL3_VERSION }}-${{ matrix.platform }}-v1
+          key: sdl3-${{ env.SDL3_VERSION }}-macos${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ matrix.platform }}-v1
 
       - name: Fetch SDL3 source
         if: matrix.platform != 'android-arm64' || env.ANDROID_BUILD == 'true'

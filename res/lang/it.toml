@@ -11,6 +11,22 @@ quit = "Esci dal gioco"
 [camp_menu]
 options_description = "Modifica le impostazioni generali, di schermo e dei comandi."
 
+[profile_settings]
+appearance = "Aspetto"
+editor_title = "Cambia aspetto"
+editor_confirm = "Vuoi adottare questo aspetto?"
+
+[patty]
+row = "Ritocca un amico"
+party = "Un membro del gruppo"
+other = "Qualcun altro"
+list_title = "Ritocca..."
+ask = "Allora<,> a chi cambiamo look?"
+none = "Eh? Non c<1><`e> nessuno in attesa sulla tua lista<,> dolcezza."
+done = "Ecco fatto! Uno schianto!"
+editor_title = "Cambia aspetto a un amico"
+editor_confirm = "Vuoi adottare questo aspetto?"
+
 [options]
 cat_general = "Generale"
 cat_display = "Schermo"

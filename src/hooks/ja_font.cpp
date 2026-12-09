@@ -620,6 +620,86 @@ NDS_TITLE_HOOK bool Dq9WrapAtLineStart(uint32_t* sp) {
     return true;
 }
 
+namespace {
+// Japanese line breaking: none before these (punctuation, closing
+// brackets, small kana, the long vowel mark)...
+constexpr uint16_t kNoBreakBefore[] = {
+    0x8141, 0x8142, 0x8143, 0x8144, 0x8145, 0x8146, 0x8147, 0x8148, 0x8149,
+    0x814A, 0x814B, 0x8152, 0x8153, 0x8154, 0x8155, 0x8158, 0x815B, 0x8160,
+    0x8163, 0x8164, 0x8166, 0x8168, 0x816A, 0x816C, 0x816E, 0x8170, 0x8172,
+    0x8174, 0x8176, 0x8178, 0x817A, 0x829F, 0x82A1, 0x82A3, 0x82A5, 0x82A7,
+    0x82C1, 0x82E1, 0x82E3, 0x82E5, 0x82EC, 0x8340, 0x8342, 0x8344, 0x8346,
+    0x8348, 0x8362, 0x8383, 0x8385, 0x8387, 0x838E, 0x8395, 0x8396,
+};
+// ...nor after these (opening brackets).
+constexpr uint16_t kNoBreakAfter[] = {
+    0x8165, 0x8167, 0x8169, 0x816B, 0x816D, 0x816F, 0x8171, 0x8173, 0x8175,
+    0x8177, 0x8179,
+};
+
+bool IsSjisLead(uint8_t c) { return (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC); }
+
+template <size_t N>
+bool Among(const uint16_t (&list)[N], uint16_t code) {
+    for (uint16_t c : list)
+        if (c == code) return true;
+    return false;
+}
+}  // namespace
+
+// The message word wrap 0x0206B984 takes a break point only after a space or
+// a hyphen: a Japanese line, with neither (the full-width space is a glyph
+// here), had none and ran past the window. After it copies a glyph
+// (0x0206BEE0, r10 = the text that follows, r6 = the glyph's bytes): true
+// (record a break point there) after a full-width glyph, unless the text
+// that follows is one not to start a line with or the glyph opens a bracket.
+NDS_TITLE_HOOK bool Dq9WrapAfterKanji(uint32_t* r6, uint32_t* r10) {
+    if (!g_ja_fonts || *r6 != 2) return false;
+    const uint32_t next = *r10;
+    const uint8_t lead = bus_read_u8(next - 2u);
+    if (!IsSjisLead(lead)) return false;
+    if (Among(kNoBreakAfter, uint16_t(lead << 8 | bus_read_u8(next - 1u)))) return false;
+    const uint8_t c = bus_read_u8(next);
+    if (IsSjisLead(c) && Among(kNoBreakBefore, uint16_t(c << 8 | bus_read_u8(next + 1u))))
+        return false;
+    // ASCII punctuation, too ("!" "?" "." "," ")").
+    if (c == '!' || c == '?' || c == '.' || c == ',' || c == ')') return false;
+    return true;
+}
+
+// The battle records' play times (overlay 8, 0x0218712C): YDQJ's
+// background has 時間 and 分 after the numbers' places, and its line
+// (str_jr 0x6E) puts the hours left of 時間, the minutes left of 分, in a
+// window 10 tiles wide from tile x 1, a tile higher than YDQP's (5 wide
+// from x 7, where its hh:mm goes). Once the page has set a window's place
+// (r0 = page + 0x100: +0xD0 width, +0xD4 x, +0xD6 y, in tiles), YDQJ's.
+NDS_TITLE_HOOK void Dq9RecordsTimeWindow(uint32_t* r0) {
+    if (!g_ja_fonts) return;
+    const uint32_t w = *r0;
+    bus_write_u16(w + 0xD0u, 10u);
+    bus_write_u16(w + 0xD4u, 1u);
+    bus_write_u16(w + 0xD6u, uint16_t(bus_read_u16(w + 0xD6u) - 1u));
+}
+
+// The battle records' counts (0x02187B20): YDQP draws row n's label and
+// value at y 14n + 7, for its smaller font; YDQJ's rows are 15n + 1,
+// between the background's lines. Before each place call (r2 = y, r7 = n).
+NDS_TITLE_HOOK void Dq9RecordsRowY(uint32_t* r2, uint32_t* r7) {
+    if (g_ja_fonts) *r2 = 15u * *r7 + 1u;
+}
+
+// The grotto name builders (0x020A51C0, 0x020A54E0) join three words from
+// data/tmap/tdata.pac (0 prefix, 1 suffix, 2 noun) in the order at
+// sp+0xF..0x11, which they set by the firmware language: 0 2 1 (Clay Cave
+// of Woe) or 2 0 1 (noun first). Japanese reads 0 1 2 (はかなき花の洞くつ).
+// After that switch.
+NDS_TITLE_HOOK void Dq9GrottoNameOrder(uint32_t* sp) {
+    if (!g_ja_fonts) return;
+    bus_write_u8(*sp + 0xFu, 0u);
+    bus_write_u8(*sp + 0x10u, 1u);
+    bus_write_u8(*sp + 0x11u, 2u);
+}
+
 // The name keyboard (overlay 3; layouts data/bin/keyboard_cm.bin and
 // keyboard_cs.bin, which the Japanese release's conversion replaces with
 // its kana grid). Keyboard: +0 the key under the cursor, +4 the key list
