@@ -48,36 +48,55 @@ env:
   # it is by default; the variable set to 'false' switches it off without
   # editing the workflow.
   ANDROID_BUILD: ${{ vars.ANDROID_BUILD || 'true' }}
+  # The two mac-* legs are slow, so they are off by default: set the
+  # MACOS_BUILD variable to 'true' to schedule them again.
+  MACOS_BUILD: ${{ vars.MACOS_BUILD || 'false' }}
 
 jobs:
+  # The matrix is computed instead of written inline, so a platform can be
+  # switched off without editing the workflow (and its runner is never
+  # scheduled). `platform` names the release asset, so it has to match
+  # nds::update::HostPlatformId() (ndsrecomp/runner/src/update) for the
+  # self-updater.
+  plan:
+    name: Plan the build matrix
+    runs-on: ubuntu-26.04
+    outputs:
+      include: ${{ steps.matrix.outputs.include }}
+    steps:
+      - name: Compute the matrix
+        id: matrix
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import json, os
+
+          include = [
+              {"platform": "win-amd64", "runner": "windows-latest"},
+              {"platform": "linux-amd64", "runner": "ubuntu-26.04"},
+              {"platform": "linux-arm64", "runner": "ubuntu-26.04-arm"},
+          ]
+          if os.environ.get("MACOS_BUILD", "false") == "true":
+              include += [
+                  {"platform": "mac-amd64", "runner": "macos-26-intel"},
+                  {"platform": "mac-arm64", "runner": "macos-26"},
+              ]
+          include.append({"platform": "android-arm64", "runner": "ubuntu-26.04",
+                          "ndk_version": "27.0.12077973"})
+          print("::notice::build matrix: " +
+                ", ".join(entry["platform"] for entry in include))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("include=" + json.dumps(include) + "\n")
+          EOF
+
   build:
     name: Build (${{ matrix.platform }})
+    needs: plan
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      # `platform` names the release asset, so it has to match
-      # nds::update::HostPlatformId() (ndsrecomp/runner/src/update) for the
-      # self-updater.
       matrix:
-        include:
-          - platform: win-amd64
-            runner: windows-latest
-
-          - platform: linux-amd64
-            runner: ubuntu-26.04
-
-          - platform: linux-arm64
-            runner: ubuntu-26.04-arm
-
-          - platform: mac-amd64
-            runner: macos-26-intel
-
-          - platform: mac-arm64
-            runner: macos-26
-
-          - platform: android-arm64
-            runner: ubuntu-26.04
-            ndk_version: "27.0.12077973"
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6

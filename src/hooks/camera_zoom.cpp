@@ -266,7 +266,10 @@ constexpr uint32_t kBlockFog = 0x4C;
 // only the time-of-day mode fills.
 NDS_TITLE_HOOK void Dq9CameraDistanceFixedFogPreset(uint32_t* r4,
                                                     uint32_t* r7) {
-    bus_write_u32(*r7 + kBlockFog, *r4);
+    // The same preset every frame of a map: publish only a change, so an
+    // unchanged frame does not bump the page's write generation.
+    const uint32_t at = *r7 + kBlockFog;
+    if (bus_read_u32(at) != *r4) bus_write_u32(at, *r4);
 }
 
 // Before `beq 0x02052238` at 0x02051D64, where the per-frame code skips
@@ -284,8 +287,12 @@ NDS_TITLE_HOOK bool Dq9CameraDistanceFixedFog(uint32_t* r0, uint32_t* r7) {
         return false;
     // Everything after the first word: mode, shift, offset, color, alpha
     // and the 32 densities.
-    for (uint32_t at = 4; at < kFogPresetSize; at += 4)
-        bus_write_u32(block + kBlockFog + at, bus_read_u32(preset + at));
+    // Only the words that differ: at 100% this copy is a no-op every frame.
+    for (uint32_t at = 4; at < kFogPresetSize; at += 4) {
+        const uint32_t value = bus_read_u32(preset + at);
+        if (bus_read_u32(block + kBlockFog + at) != value)
+            bus_write_u32(block + kBlockFog + at, value);
+    }
     return true;
 }
 
@@ -342,8 +349,11 @@ NDS_TITLE_HOOK void Dq9CameraDistanceFog(uint32_t* r7) {
     const int shift = word(block + kFogShiftOffset) & 0xF;
     const double offset = word(block + kFogDepthOffset) & 0x7FFF;
     uint8_t table[kFogEntries];
-    for (int k = 0; k < kFogEntries; ++k)
-        table[k] = bus_read_u8(block + kFogTableOffset + k) & 0x7F;
+    uint8_t raw[kFogEntries];
+    for (int k = 0; k < kFogEntries; ++k) {
+        raw[k] = bus_read_u8(block + kFogTableOffset + k);
+        table[k] = raw[k] & 0x7F;
+    }
 
     const auto to_new = [&](double depth) {
         return map.depth(old_map.distance(depth) + dolly);
@@ -371,12 +381,15 @@ NDS_TITLE_HOOK void Dq9CameraDistanceFog(uint32_t* r7) {
             to_old(double(new_offset) + double(k + 1) * new_step);
         const long density =
             std::lround(FogDensity(table, offset, shift, old_depth));
-        bus_write_u8(block + kFogTableOffset + k,
-                     static_cast<uint8_t>(density < 0     ? 0
-                                          : density > 127 ? 127
-                                                          : density));
+        const uint8_t value = static_cast<uint8_t>(
+            density < 0 ? 0 : density > 127 ? 127 : density);
+        // Only the entries that change: a still camera writes nothing, so
+        // the page's write generation is not bumped every frame.
+        if (raw[k] != value) bus_write_u8(block + kFogTableOffset + k, value);
     }
-    bus_write_u32(block + kFogShiftOffset, static_cast<uint32_t>(new_shift));
-    bus_write_u32(block + kFogDepthOffset, static_cast<uint32_t>(new_offset));
+    if (bus_read_u32(block + kFogShiftOffset) != static_cast<uint32_t>(new_shift))
+        bus_write_u32(block + kFogShiftOffset, static_cast<uint32_t>(new_shift));
+    if (bus_read_u32(block + kFogDepthOffset) != static_cast<uint32_t>(new_offset))
+        bus_write_u32(block + kFogDepthOffset, static_cast<uint32_t>(new_offset));
 }
 

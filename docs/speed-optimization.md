@@ -133,6 +133,10 @@ soit ~10–15 instructions hôte par entrée, sur une table qui peut être longu
   invalidation au rechargement de police.
 - **Gain** : hypothèse 2–4× sur ce hook. Part dans la frame inconnue → M0.
 - **Risque** : faible si l'on conserve exactement `r0-r3`, `r12`, NZCV.
+- **État (2026-12-09)** : une seule lecture 32 bits par entrée (clé + `s8`),
+  avec repli sur les deux lectures quand l'entrée n'est pas alignée sur un
+  mot. `r1`, `r2`, `r3`, `r12` et NZCV sont écrits dans le même ordre qu'avant.
+  Le déroulé ×4 et l'index trié restent à faire.
 
 #### F02 — `Dq9HeapBlockLookup` : 128 entrées × 2 décodages
 `src/hooks/frame_rate.cpp:225` · site `dq9_arm9.toml:542`
@@ -146,6 +150,10 @@ chargement de modèle). Boucle : jusqu'à 128 entrées de 6 octets, avec
   `0x01FF8918`) qui ne changent pas après l'init.
 - **Gain** : hypothèse 1,5–3× sur le hook ; l'allocateur est appelé en rafale
   lors des transitions de scène.
+- **État (2026-12-09)** : une lecture 32 bits par entrée alignée (offset +
+  drapeau), deux lectures sinon ; `r1` reçoit toujours les mêmes valeurs dans
+  le même ordre. Le micro-cache et la mémoïsation des littéraux restent à
+  faire.
 
 #### F03 — `Dq9Blit4bpp` : un accès bus par pixel
 `src/hooks/frame_rate.cpp:299` · site `dq9_arm9.toml:585`
@@ -182,6 +190,9 @@ code-store.
 - **Gain** : hypothèse 0,1–0,5 ms/frame en zoom/brouillard, plus un bénéfice
   indirect (moins d'invalidation de dispatch). Zéro impact visuel attendu.
 - **Risque** : très faible.
+- **État (2026-12-09)** : gardes « écrire seulement si différent » livrées aux
+  trois sites (preset, copie du preset, table de densités + shift/offset).
+  Une caméra immobile n'écrit plus rien.
 
 #### F05 — Le texte à 60 FPS refait tout le bloc de fenêtre
 `src/hooks/frame_rate.cpp:165` et `:187`
@@ -203,6 +214,9 @@ alors que les bornes ne dépendent que de données statiques de la carte.
   si la clé change.
 - **Gain** : hypothèse 0,1–0,4 ms/frame sur la carte du champ.
 - **Risque** : très faible.
+- **État (2026-12-09)** : livré. La clé passe de 6 à 8 mots (elle inclut la
+  table des pièces et son compte) et les bornes sont calculées une fois par
+  clé, pas à chaque frame.
 
 #### F07 — `Dq9TopScreenClick` : `FieldBusy` + `TabRow` + `HoverTabs` chaque frame
 `src/hooks/mouse_menus.cpp:730`, `:640`, `:679`
@@ -213,6 +227,9 @@ alors que les bornes ne dépendent que de données statiques de la carte.
   **et** qu'aucun onglet n'est levé ; `std::bit_cast<float>` au lieu de
   `memcpy` ; mémoïser `*(field+14032)`.
 - **Gain** : hypothèse 0,05–0,2 ms/frame en champ.
+- **État (2026-12-09)** : sortie rapide livrée (pointeur hors de l'écran et
+  aucun onglet levé par le survol : la boucle ne lirait rien d'utile) et
+  `std::bit_cast<float>` remplace le `memcpy`.
 
 ### Thread frontend / présentation
 
@@ -376,14 +393,14 @@ lorsqu'un hook ne modifie que le corps du handler.
 
 ## 4. Quick wins (chacun < 1 h, risque quasi nul)
 
-1. `std::bit_cast<float>` au lieu de `memcpy` (`mouse_menus.cpp:679`).
+1. ~~`std::bit_cast<float>` au lieu de `memcpy`~~ **livré** (M4).
 2. ~~`std::min({...})`/`std::max({...})` → comparaisons~~ **livré**
    (`ChannelMin`/`ChannelMax`, M2).
 3. ~~LUT 256 entrées pour la rampe alpha de `SeeThrough`~~ **livré** (M2).
 4. Sortie rapide de `OutsideFrames` si aucun panneau/fenêtre de combat.
-5. Garde « écrire seulement si différent » dans `Dq9CameraDistanceFog`,
-   `Dq9CameraDistanceFixedFogPreset`, `HoverTabs`.
-6. Cache des bornes de `MapBounds` par la clé déjà existante.
+5. ~~Garde « écrire seulement si différent » dans `Dq9CameraDistanceFog`,
+   `Dq9CameraDistanceFixedFogPreset`, `HoverTabs`~~ **livré** (M3c/M4).
+6. ~~Cache des bornes de `MapBounds` par la clé déjà existante~~ **livré** (M4).
 7. ~~Message explicite si `ccache`/`sccache` est absent~~ **livré** (M5).
 8. ~~`--jobs auto` avec heuristique RAM~~ **livré** (M5).
 
@@ -620,8 +637,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 | M0 instrumentation | **outillage livré et couvert par des tests, baseline bloquée** | `tools/perf_dq9.py` : `py_compile`, `--help`, auto-test des agrégats/`delta`/contrôle d'état ; import du harnais framework OK. Corrigé : un leg n'est plus invalidé par le SIGTERM que le harnais envoie lui-même (validité échantillonnée avant `terminate`, vérifiée avec un processus factice : terminaison propre → valide, sortie en cours de leg → invalide). La baseline exige la ROM YDQP. |
 | M1 PGO | **outillage livré, mesure bloquée** | `scripts/build.py --pgo generate|use` : flags vérifiés (argparse, refus clang, jeu de `-DNDS_PGO_*` conforme à `docs/pgo_release_pipeline.md`) ; les 3 passes et le A/B exigent ROM + GCC/MinGW. |
 | M2 composition 2e écran | **tranche arithmétique livrée** | `src/hooks/screen_layouts_math.h` + `tests/screen_layouts_math_test.cpp` ; `ctest -R dq9_layout_math` passe (égalité bit à bit sur tout l'espace d'entrée, 1,5 s) ; `screen_layouts.cpp` compile (`-fsyntax-only`). Pistes structurelles d–f en attente de mesure. |
-| M3 hooks chauds | non commencé | — |
-| M4 hooks par frame | non commencé | — |
+| M3 hooks chauds | **partiel livré** | F01 crénage et F02 tas : une lecture 32 bits par entrée alignée, sémantique de registres inchangée ; F04 gardes d'écriture dans `camera_zoom.cpp`. F03 blit 4bpp non commencé. `-fsyntax-only` passe sur `frame_rate.cpp` et `camera_zoom.cpp` ; gain non mesuré (exige la ROM). |
+| M4 hooks par frame | **livré (code)** | F06 bornes de carte mémorisées par clé de 8 mots, F07 sortie rapide de `HoverTabs` + `std::bit_cast`. `-fsyntax-only` passe sur `mouse_menus.cpp` ; comportement à vérifier en jeu (survol des onglets, pan de carte). |
 | M5 build/itération | **partiel livré** | `--jobs auto` (heuristique RAM, profils vérifiés), avertissement cache compilateur, `--release` documenté. Gain non mesuré (exige la ROM) ; scan parallélisé et cascade `--preceding-dispatch` restants. |
 | M6 framework | non commencé | — |
 | M7 asynchrone/I-O | non commencé | — |

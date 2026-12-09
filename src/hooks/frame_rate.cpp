@@ -234,10 +234,22 @@ NDS_TITLE_HOOK bool Dq9HeapBlockLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
     }
     uint32_t entry = bus_read_u32(kHeapTableLiteral);
     for (uint32_t i = 0u; i < kHeapEntries; ++i, entry += kHeapEntrySize) {
-        *r1 = bus_read_u16(entry + 4u);
-        if ((*r1 & 1u) == 0u) continue;
-        *r1 = bus_read_u16(entry);
-        if (*r1 == off) {
+        // The offset (u16 at +0) and the live flag (u16 at +4) come from one
+        // 32-bit read when the entry is word-aligned. Entries are 6 bytes
+        // apart, so half of them are; the others keep the two reads.
+        uint32_t offset, flag;
+        if ((entry & 3u) == 0u) {
+            const uint32_t word = bus_read_u32(entry);
+            offset = word & 0xFFFFu;
+            flag = word >> 16;
+        } else {
+            offset = bus_read_u16(entry);
+            flag = bus_read_u16(entry + 4u);
+        }
+        *r1 = flag;
+        if ((flag & 1u) == 0u) continue;
+        *r1 = offset;
+        if (offset == off) {
             *r0 = entry;
             *r3 = i;
             *cpsr = (*cpsr & ~nzcv_mask) | CmpFlags(*r1, off);
@@ -265,10 +277,20 @@ NDS_TITLE_HOOK bool Dq9KerningLookup(uint32_t* r0, uint32_t* r1, uint32_t* r2,
     const uint32_t count = bus_read_u32(font + 8u);
     uint32_t entry = bus_read_u32(font + 0xCu);
     for (uint32_t i = 0u; i < count; ++i, entry += 4u) {
-        *r1 = bus_read_u16(entry);
+        // The key (u16 at +0) and the adjustment (s8 at +2) come from one
+        // 32-bit read when the entry is word-aligned: the table starts at
+        // font+0xC and steps by 4, so it is unless the font is not.
+        uint32_t word;
+        if ((entry & 3u) == 0u) {
+            word = bus_read_u32(entry);
+        } else {
+            word = bus_read_u16(entry) |
+                   (static_cast<uint32_t>(bus_read_u8(entry + 2u)) << 16);
+        }
+        *r1 = word & 0xFFFFu;
         if (*r1 == key) {
             *r0 = static_cast<uint32_t>(
-                static_cast<int32_t>(static_cast<int8_t>(bus_read_u8(entry + 2u))));
+                static_cast<int32_t>(static_cast<int8_t>((word >> 16) & 0xFFu)));
             *r2 = entry;
             *r3 = count;
             *r12 = i;

@@ -11,6 +11,7 @@
 // (Yes/No; "part 4" in config/hooks/dq9_arm9.toml), the layout menus (part
 // 5), the name keyboard (part 7, dq9_arm9_ov003.toml) and the equipment page
 // (part 8, dq9_arm9_ov005.toml).
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -681,6 +682,13 @@ void HoverTabs(unsigned busy, const int ids[4], int count) {
     const bool blocked = (busy & (2u | 4u | 8u | 16u)) != 0;
     int px = 0, py = 0;
     const bool over = nds_title_top_pointer(&px, &py);
+    // Away from the row with nothing raised by the hover: no tab can become
+    // hot, so the loop would only read the tabs' state and write nothing.
+    if (!over && !raised_by_hover[0] && !raised_by_hover[1] &&
+        !raised_by_hover[2] && !raised_by_hover[3]) {
+        g_raised_x = -1;
+        return;
+    }
     g_raised_x = -1;
     for (int i = 0; i < 4; ++i) {
         const uint32_t state = kTabState + kTabStateSize * static_cast<uint32_t>(i);
@@ -693,10 +701,8 @@ void HoverTabs(unsigned busy, const int ids[4], int count) {
             continue;
         }
         const uint8_t mode = bus_read_u8(state);
-        const uint32_t ybits = bus_read_u32(state + 16u);
-        float yf = 0.0f;
-        std::memcpy(&yf, &ybits, sizeof yf);
-        const int top = static_cast<int>(yf);
+        const int top = static_cast<int>(
+            std::bit_cast<float>(bus_read_u32(state + 16u)));
         // Stay hot over the whole raised sprite (y top..191), or it would
         // drop as it rises past the pointer.
         const int x = kTabWidth * i;
@@ -786,7 +792,11 @@ struct MapPan {
     bool dragging = false;       // a drag that started on the map
     bool ignored = false;        // a drag that started elsewhere
     int last_x = 0, last_y = 0;
-    uint32_t key[6] = {};        // the map shown (a change resets the pan)
+    // The map shown (a change resets the pan): zoom, origin, placed pieces,
+    // pieces table, and the map id. The extent below is cached with it.
+    uint32_t key[8] = {};
+    int l = 0, t = 0, r = 0, b = 0;  // the map's extent, in map pixels
+    bool bounds = false;
     uint32_t player_x = 0, player_z = 0;
     std::chrono::steady_clock::time_point seen;
 };
@@ -864,17 +874,22 @@ NDS_TITLE_HOOK void Dq9TopMapPan(uint32_t* map_reg, uint32_t* cx, uint32_t* cy,
 
     // A new map, zoom or layout, or the map not shown for a while: start
     // again from the game's centre.
-    const uint32_t key[6] = {bus_read_u32(map + kMapZoom),
+    const uint32_t key[8] = {bus_read_u32(map + kMapZoom),
                              bus_read_u32(map + kMapOriginX),
                              bus_read_u32(map + kMapOriginY),
                              bus_read_u32(map + kMapPlaced),
                              bus_read_u32(map + kMapPlacedCount),
-                             static_cast<uint32_t>(id)};
+                             static_cast<uint32_t>(id),
+                             bus_read_u32(map + kMapPieces),
+                             bus_read_u32(map + kMapPieceCount)};
     const auto now = std::chrono::steady_clock::now();
     if (std::memcmp(key, p.key, sizeof key) != 0 ||
         now - p.seen > std::chrono::milliseconds(500)) {
         std::memcpy(p.key, key, sizeof key);
         p.x = p.y = p.vx = p.vy = 0.0f;
+        // The extent depends only on the key (the pieces' sizes are static
+        // map data), so it is worked out once per map, not every frame.
+        p.bounds = MapBounds(map, grotto, &p.l, &p.t, &p.r, &p.b);
     }
     p.seen = now;
 
@@ -930,14 +945,14 @@ NDS_TITLE_HOOK void Dq9TopMapPan(uint32_t* map_reg, uint32_t* cx, uint32_t* cy,
         }
     }
 
-    int l = 0, t = 0, r = 0, b = 0;
-    if (!MapBounds(map, grotto, &l, &t, &r, &b)) {
+    if (!p.bounds) {
         p.x = p.y = p.vx = p.vy = 0.0f;
         return;
     }
-    p.x = ClampAxis(p.x, game_x, l, r, kMapCentreX, 256 - kMapCentreX, &p.vx);
-    p.y = ClampAxis(p.y, game_y, t, b, kMapCentreY, kMapBottom - kMapCentreY,
-                    &p.vy);
+    p.x = ClampAxis(p.x, game_x, p.l, p.r, kMapCentreX, 256 - kMapCentreX,
+                    &p.vx);
+    p.y = ClampAxis(p.y, game_y, p.t, p.b, kMapCentreY,
+                    kMapBottom - kMapCentreY, &p.vy);
     *cx = static_cast<uint32_t>(game_x + static_cast<int>(std::lround(p.x)));
     *cy = static_cast<uint32_t>(game_y + static_cast<int>(std::lround(p.y)));
 }
