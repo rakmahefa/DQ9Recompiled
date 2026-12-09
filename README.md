@@ -122,12 +122,6 @@ runner and copies it to `DQ9Recompiled[.exe]`. The bank compile is large (about
 objects between rebuilds. `--help` lists the other options (`--release`,
 `--no-online`, `--no-hooks`, `--pgo`, ...).
 
-Without the ROM, a runnable build is impossible (the banks come from it), but
-every hook still compiles: `python3 scripts/check-hooks.py`. CI runs that plus
-the arithmetic and harness tests on every push;
-[docs/build-without-rom.md](docs/build-without-rom.md) explains the CI asset
-setup, local Linux and Android builds, and what those checks do not prove.
-
 ## Credits
 
 * [ndsrecomp](https://github.com/mstan/ndsrecomp)
